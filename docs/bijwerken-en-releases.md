@@ -46,7 +46,9 @@ Zet één of twee Pi's op het testkanaal om een nieuwe versie eerst te proberen.
    - `install.sh` (voor het installatiecommando)
    - `update.json` (wat de Pi's lezen)
    - na ongeveer een half uur ook het image (`eventvox-pi-<versie>.img.xz`) en de beschrijving voor Raspberry Pi
-     Imager (`eventvox-pi.json`, `eventvox-pi.rpi-imager-manifest`), via *Image EventVOX-Pi*
+     Imager (`eventvox-pi.json`, `eventvox-pi.rpi-imager-manifest`), via *Image EventVOX-Pi*. Eerst start dat image
+     in een nagebootste Pi 3B (de eerste inrichting en een herstart); mislukt dat, dan komt het image **niet** bij de
+     release (het pakket en `update.json` wel: bestaande Pi's werken gewoon bij). Zie de run voor het logboek.
 
    en werkt de pre-release **beta** bij (het testkanaal; geen versie, niet installeren).
 

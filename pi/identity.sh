@@ -29,13 +29,13 @@ junk() {
 
 pc_serial() {
   local dmi="$R/sys/class/dmi/id" s
-  s="$(tr -d '[:space:]' < "$dmi/product_serial" 2>/dev/null)"
+  s="$(tr -d '[:space:]' 2>/dev/null < "$dmi/product_serial")"
   if [ -n "$s" ] && ! junk "$s"; then
     printf '%s' "$s" | tr -cd 'A-Za-z0-9-' | cut -c1-32
     return
   fi
-  s="$(tr -d '[:space:]' < "$dmi/product_uuid" 2>/dev/null)"
-  junk "$s" && s="$(tr -d '[:space:]' < "$R/etc/machine-id" 2>/dev/null)"
+  s="$(tr -d '[:space:]' 2>/dev/null < "$dmi/product_uuid")"
+  junk "$s" && s="$(tr -d '[:space:]' 2>/dev/null < "$R/etc/machine-id")"
   [ -z "$s" ] && return 1
   printf '%s' "$s" | tr '[:upper:]' '[:lower:]' | sha256sum | cut -c1-16
 }
