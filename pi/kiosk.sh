@@ -7,6 +7,9 @@ URL_TEMPLATE="https://eventvox.nl/scanterminal/?serial={serial}"
 # shellcheck disable=SC1091
 [ -r /etc/eventvox-pi/config ] && . /etc/eventvox-pi/config
 URL_TEMPLATE="${URL:-$URL_TEMPLATE}"
+# Een eigen URL= uit install.sh van vóór 0.0.21 kreeg er een } achter ({serial}}): lees die als {serial}. De config zelf
+# blijft zoals hij is (--update raakt hem nooit).
+case "$URL_TEMPLATE" in *'{serial}}') URL_TEMPLATE="${URL_TEMPLATE%\}}" ;; esac
 BROWSER="$(command -v chromium-browser || command -v chromium)"
 PROFILE="$HOME/.config/eventvox-kiosk"
 mkdir -p "$PROFILE"
