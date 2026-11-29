@@ -30,7 +30,12 @@ Zet één of twee Pi's op het testkanaal om een nieuwe versie eerst te proberen.
    - **stap**: *patch* (0.0.23 → 0.0.24), *minor* (→ 0.1.0) of *major* (→ 1.0.0);
    - optioneel een **titel** en eigen **notities** (leeg: de gemergde PR's sinds de vorige versie).
 
-   Hij maakt de tag en de release, en meteen het pakket, `update.json` en het image (stap 3 hieronder).
+   Eerst draait hij de **proef op een pc** (ruim 5 minuten): de nieuwste release installeren op een nagebootste pc,
+   bijwerken naar de nieuwe code en herstarten. Is die rood, dan komt er **geen** release (zie de run voor de oorzaak).
+   Daarna maakt hij de tag en de release, en meteen het pakket, `update.json` en het image (stap 3 hieronder).
+   Alleen in nood (bijvoorbeeld Debian even niet bereikbaar) kun je **zonder_proef** aanvinken.
+
+   Een release met de hand (hieronder) slaat de proef over.
 
    **Of met de hand:** maak een **release** op GitHub met een nieuwe tag `vMAJOR.MINOR.PATCH`, bijvoorbeeld `v1.0.1`.
    - MINOR en PATCH zijn 0–99; elke nieuwe tag is hoger dan de vorige. Hergebruik nooit een tag.

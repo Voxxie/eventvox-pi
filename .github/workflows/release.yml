@@ -34,7 +34,7 @@ jobs:
       RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
       RELEASE_NOTES: ${{ inputs.notes || github.event.release.body }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Versie bepalen
         id: version

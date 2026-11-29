@@ -37,3 +37,11 @@ url() { env -u URL ${1:+URL="$1"} bash -c "$LINES"'; printf %s "$URL"'; }
 [ "$(url)" = 'https://eventvox.nl/scanterminal/?serial={serial}' ] || fail "standaardadres: $(url)"
 [ "$(url 'https://eigen.example/scan/?serial={serial}')" = 'https://eigen.example/scan/?serial={serial}' ] || fail "eigen adres veranderd: $(url 'https://eigen.example/scan/?serial={serial}')"
 echo "ok   adres: de standaard, en een eigen URL= precies zoals gegeven"
+
+# kiosk.sh: een adres uit een oude config met een } te veel ({serial}}) wordt {serial}; een goed adres blijft gelijk
+FIX="$(grep '^case "\$URL_TEMPLATE"' "$ROOT/pi/kiosk.sh")"
+[ -n "$FIX" ] || fail "herstel van {serial}} niet gevonden in kiosk.sh"
+fixed() { bash -c 'URL_TEMPLATE="$1"; '"$FIX"'; printf %s "$URL_TEMPLATE"' _ "$1"; }
+[ "$(fixed 'https://eigen.example/scan/?serial={serial}}')" = 'https://eigen.example/scan/?serial={serial}' ] || fail "{serial}} niet hersteld"
+[ "$(fixed 'https://eventvox.nl/scanterminal/?serial={serial}')" = 'https://eventvox.nl/scanterminal/?serial={serial}' ] || fail "goed adres veranderd"
+echo "ok   kiosk.sh: {serial}} uit een oude config wordt {serial}, een goed adres blijft gelijk"

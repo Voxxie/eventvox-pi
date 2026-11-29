@@ -1,6 +1,10 @@
 #!/bin/bash
-# Proef op een nagebootste pc (QEMU x86-64, met KVM als dat er is): een kale Debian 13 (generic cloud image), install.sh
-# uit deze checkout, herstart, en dan controleren of de kiosk echt draait:
+# Proef op een nagebootste pc (QEMU x86-64, met KVM als dat er is): een kale Debian 13 (generic cloud image), installeren,
+# bijwerken naar deze checkout, herstart, en dan controleren of de kiosk echt draait:
+#   - installeren: de nieuwste release als die al een pc kan (PC_TEST_BASE=auto, standaard), anders deze checkout;
+#     PC_TEST_BASE=checkout of release dwingt een van beide af;
+#   - bijwerken: update.sh (zoals "EventVOX-Pi bijwerken" vanuit EventVOX) haalt een pakket van deze checkout als versie
+#     99.0.0, via een eigen update.json; na de herstart moet die versie draaien (elke oude versie werkt rechtstreeks bij);
 #   - Chromium opent het adres met het serienummer uit het BIOS (QEMU -smbios, zoals een Dell OptiPlex);
 #   - de agent zet window.WebKiosk in de pagina, met dat serienummer en het model "Dell Inc. OptiPlex 3060";
 #   - de naam van de pc is eventvox-<laatste 8 tekens>, automatisch inloggen + labwc + Chromium staan op het scherm.
@@ -22,7 +26,7 @@ SERVER_PID=""
 cleanup() {
   [ -n "$QEMU_PID" ] && kill "$QEMU_PID" 2>/dev/null
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null
-  rm -rf "$W"
+  [ -n "${PC_TEST_KEEP:-}" ] && cp -r "$W" "$PC_TEST_KEEP"; rm -rf "$W"
 }
 trap cleanup EXIT
 fail() {
@@ -69,8 +73,17 @@ function send() {
 }
 send();
 </script>'''
+SERVE = sys.argv[3]
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        # Het pakket voor het bijwerken (update.sh in de pc)
+        if self.path in ('/update.json', '/kit.tar.gz'):
+            data = open(SERVE + self.path, 'rb').read()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         self.send_response(200)
         self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.end_headers()
@@ -87,12 +100,82 @@ class H(http.server.BaseHTTPRequestHandler):
         pass
 http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
 PY
-python3 "$W/server.py" "$PORT" "$OUT" &
+mkdir -p "$W/serve"
+python3 "$W/server.py" "$PORT" "$OUT" "$W/serve" &
 SERVER_PID=$!
 
-echo "==> Inrichting via cloud-init: gebruiker kiosk (uid 1000, zoals de Debian-installatie), install.sh, herstart"
-mkdir -p "$W/seed"
-tar -czf "$W/seed/kit.tar.gz" -C "$ROOT" install.sh pi
+echo "==> Het nieuwe pakket: deze checkout als 99.0.0 (zoals release.yml het maakt), met update.json"
+mkdir -p "$W/pkg/eventvox-pi" "$W/seed"
+cp -r "$ROOT/install.sh" "$ROOT/pi" "$W/pkg/eventvox-pi/"
+echo 99.0.0 > "$W/pkg/eventvox-pi/pi/VERSION"
+echo 990000 > "$W/pkg/eventvox-pi/pi/VERSION_CODE"
+tar --exclude='__pycache__' -czf "$W/serve/kit.tar.gz" -C "$W/pkg" eventvox-pi
+python3 - "$W/serve/kit.tar.gz" "$PORT" > "$W/serve/update.json" <<'PY'
+import hashlib, json, sys
+sha = hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest()
+print(json.dumps({'versionCode': 990000, 'versionName': '99.0.0', 'url': 'http://10.0.2.2:%s/kit.tar.gz' % sys.argv[2],
+                  'sha256': sha, 'notes': 'pc-test'}))
+PY
+
+echo "==> De basis om te installeren"
+BASE_MODE="${PC_TEST_BASE:-auto}"
+BASE=""
+if [ "$BASE_MODE" != checkout ]; then
+  # De nieuwste release, als die al een pc kan (pi/identity.sh in het pakket); anders deze checkout
+  if curl -fsSL -o "$W/latest.json" https://github.com/Voxxie/eventvox-pi/releases/latest/download/update.json \
+      && curl -fsSL -o "$W/latest.tar.gz" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$W/latest.json")" \
+      && tar -tzf "$W/latest.tar.gz" > "$W/latest.list" && grep -qx 'eventvox-pi/pi/identity.sh' "$W/latest.list"; then
+    cp "$W/latest.tar.gz" "$W/seed/base.tar.gz"
+    BASE="release $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["versionName"])' "$W/latest.json")"
+  elif [ "$BASE_MODE" = release ]; then
+    fail "de nieuwste release is niet te downloaden of kan nog geen pc"
+  fi
+fi
+if [ -z "$BASE" ]; then
+  # deze checkout met zijn eigen versie (0.0.0-dev), niet als 99.0.0
+  rm -rf "$W/basepkg" && mkdir -p "$W/basepkg/eventvox-pi" && cp -r "$ROOT/install.sh" "$ROOT/pi" "$W/basepkg/eventvox-pi/"
+  tar --exclude='__pycache__' -czf "$W/seed/base.tar.gz" -C "$W/basepkg" eventvox-pi
+  BASE="deze checkout (de nieuwste release kan nog geen pc)"
+  [ "$BASE_MODE" = checkout ] && BASE="deze checkout"
+fi
+echo "    installeren: $BASE; bijwerken naar: deze checkout als 99.0.0"
+
+# Wat de pc doet (vanaf de seed-ISO): installeren, bijwerken, herstarten. Elke stap meldt zich op de seriële console.
+sed "s/@PORT@/$PORT/g" > "$W/seed/guest.sh" <<'GUEST'
+#!/bin/bash
+mark() { echo "=== EVX-PC-TEST $*" > /dev/ttyS0; }
+# De laatste regels van een logboek naar de console, herkenbaar tussen de meldingen van systemd
+dump() { tail -n 60 "$1" | while IFS= read -r l; do echo "EVX-LOG: $l"; done > /dev/ttyS0; }
+mkdir -p /root/base
+tar -xzf /mnt/seed/base.tar.gz -C /root/base
+mark "install.sh begint ($(cat /root/base/eventvox-pi/pi/VERSION 2>/dev/null || echo 0.0.0-dev))"
+if URL="http://10.0.2.2:@PORT@/scanterminal/?serial={serial}" bash -x /root/base/eventvox-pi/install.sh > /root/install.log 2>&1; then
+  mark "install.sh klaar"
+else
+  dump /root/install.log
+  mark "install.sh MISLUKT"
+  exit 1
+fi
+echo 'PAGE_MATCH=^http://10\.0\.2\.2:@PORT@/scanterminal' >> /etc/eventvox-pi/config
+# Bijwerken zoals "EventVOX-Pi bijwerken" vanuit EventVOX, met een eigen update.json (UPDATE_INDEX in de config)
+echo 'UPDATE_INDEX=http://10.0.2.2:@PORT@/update.json' >> /etc/eventvox-pi/config
+mark "bijwerken begint"
+bash -x /opt/eventvox-pi/update.sh app > /root/update.log 2>&1
+RESULT="$(python3 -c 'import json; print(json.load(open("/var/lib/eventvox-pi/update-result.json"))["result"])' 2>/dev/null)"
+echo "=== EVX-PC-TEST bijwerken: $RESULT" > /dev/ttyS0
+if [ "$(cat /opt/eventvox-pi/VERSION 2>/dev/null)" = 99.0.0 ]; then
+  mark "bijwerken klaar"
+else
+  dump /root/update.log
+  mark "bijwerken MISLUKT"
+  exit 1
+fi
+systemctl enable evx-pc-test-report.service
+sync
+systemctl reboot
+GUEST
+
+echo "==> Inrichting via cloud-init: gebruiker kiosk (uid 1000, zoals de Debian-installatie), installeren, bijwerken, herstart"
 cat > "$W/seed/meta-data" <<EOF
 instance-id: evx-pc-test
 local-hostname: debian
@@ -130,7 +213,7 @@ write_files:
       [Install]
       WantedBy=multi-user.target
 runcmd:
-  - [ bash, -c, 'set -e; mkdir -p /mnt/seed /root/kit; mount -o ro /dev/sr0 /mnt/seed; tar -xzf /mnt/seed/kit.tar.gz -C /root/kit; echo "=== EVX-PC-TEST install.sh begint" > /dev/ttyS0; if URL="http://10.0.2.2:$PORT/scanterminal/?serial={serial}" bash -x /root/kit/install.sh > /root/install.log 2>&1; then echo "=== EVX-PC-TEST install.sh klaar" > /dev/ttyS0; else tail -n 60 /root/install.log | while IFS= read -r l; do echo "EVX-LOG: \$l"; done > /dev/ttyS0; echo "=== EVX-PC-TEST install.sh MISLUKT" > /dev/ttyS0; fi; echo "PAGE_MATCH=^http://10\\.0\\.2\\.2:$PORT/scanterminal" >> /etc/eventvox-pi/config; systemctl enable evx-pc-test-report.service; sync; systemctl reboot' ]
+  - [ bash, -c, 'mkdir -p /mnt/seed && mount -o ro /dev/sr0 /mnt/seed && bash /mnt/seed/guest.sh' ]
 EOF
 cp "$W/seed/user-data" "$OUT/user-data.yaml"   # ter controle bij een fout
 genisoimage -quiet -o "$W/seed.iso" -V cidata -J -r "$W/seed" || fail "seed-ISO maken"
@@ -152,13 +235,15 @@ LAST=""
 while [ ! -s "$OUT/report.json" ]; do
   kill -0 "$QEMU_PID" 2>/dev/null || fail "QEMU is gestopt"
   [ $(( $(date +%s) - START )) -gt "$TIMEOUT_S" ] && fail "geen verslag van de pagina binnen $((TIMEOUT_S / 60)) min"
-  NOW="$(grep -ao '=== EVX-PC-TEST install.sh [A-Za-z]*' "$OUT/serial.log" 2>/dev/null | tail -1)"
+  NOW="$(grep -aoE '=== EVX-PC-TEST (install.sh|bijwerken) [A-Za-z]+' "$OUT/serial.log" 2>/dev/null | tail -1)"
   [ -n "$NOW" ] && [ "$NOW" != "$LAST" ] && { echo "    $(( ($(date +%s) - START) / 60 )) min: ${NOW#=== EVX-PC-TEST }"; LAST="$NOW"; }
-  if grep -aq 'EVX-PC-TEST install.sh MISLUKT' "$OUT/serial.log" 2>/dev/null; then
-    # De laatste regels van install.sh (bash -x), los van de meldingen van systemd op dezelfde console
-    echo "--- laatste regels van install.sh:" >&2
+  STEP="$(grep -aoE 'EVX-PC-TEST (install.sh|bijwerken) MISLUKT' "$OUT/serial.log" 2>/dev/null | head -1 | cut -d' ' -f2)"
+  if [ -n "$STEP" ]; then
+    # De laatste regels van die stap (bash -x), los van de meldingen van systemd op dezelfde console
+    echo "--- laatste regels van $STEP:" >&2
     grep -a '^EVX-LOG: ' "$OUT/serial.log" | sed 's/^EVX-LOG: //' | tr -d '\r' >&2
-    fail "install.sh mislukt"
+    grep -a '=== EVX-PC-TEST bijwerken: ' "$OUT/serial.log" | tr -d '\r' >&2
+    fail "$STEP mislukt"
   fi
   sleep 10
 done
@@ -189,6 +274,9 @@ check('undervoltage' not in (r.get('status', {}).get('pi') or {}), 'geen ondersp
 m = re.search(r'=== EVX-PC-TEST naam: (\S+)', log)
 check(bool(m) and m.group(1) == 'eventvox-' + serial.lower()[-8:], 'naam van de pc: %s' % (m.group(1) if m else '?'))
 check('install.sh klaar' in log, 'install.sh liep zonder fout')
+m = re.search(r'=== EVX-PC-TEST bijwerken: ([^\r\n]*)', log)
+check('bijwerken klaar' in log, 'bijwerken met update.sh: %s' % (m.group(1) if m else '?'))
+check(r.get('info', {}).get('appVersion') == '99.0.0', 'na de herstart draait de nieuwe versie (appVersion = %s)' % r.get('info', {}).get('appVersion'))
 print()
 print('Verslag van de pagina:', json.dumps(r, indent=1)[:1500])
 sys.exit(1 if problems else 0)

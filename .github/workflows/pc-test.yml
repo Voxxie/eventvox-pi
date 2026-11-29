@@ -1,8 +1,9 @@
 name: Proef op een pc
 
-# EventVOX-Pi op een nagebootste pc (image/pc-test.sh): kale Debian 13 in QEMU met KVM, install.sh uit deze checkout,
+# EventVOX-Pi op een nagebootste pc (image/pc-test.sh): kale Debian 13 in QEMU met KVM, installeren, bijwerken,
 # herstart, en controleren dat Chromium met het serienummer uit het BIOS start en de agent window.WebKiosk zet (met het
-# model van de pc). Schermafbeelding en logboek als artifact. Bij een wijziging in install.sh of pi/, en met de hand.
+# model van de pc), na eerst de nieuwste release te installeren en bij te werken naar deze code. Schermafbeelding en
+# logboek als artifact. Bij een wijziging in install.sh of pi/, met de hand, en vóór elke release (new-release.yml).
 on:
   pull_request:
     paths:
@@ -11,6 +12,8 @@ on:
       - image/pc-test.sh
       - .github/workflows/pc-test.yml
   workflow_dispatch:
+  # "Release maken" (new-release.yml): eerst deze proef, pas bij groen de release
+  workflow_call:
 
 permissions:
   contents: read
@@ -24,7 +27,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: QEMU en KVM
         run: |
@@ -41,7 +44,7 @@ jobs:
 
       - name: Schermafbeelding en logboek bewaren
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: pc-test
           path: pc-test-out/

@@ -1,10 +1,11 @@
 name: Release maken
 
-# Eén knop voor een nieuwe versie (Actions > Release maken > Run workflow, op main): het volgende versienummer (v0.0.23
-# wordt v0.0.24; na PATCH 99 de volgende MINOR), de notities van de gemergde PR's sinds de vorige versie (of eigen
-# tekst), de GitHub-release (gewoon of pre-release = testkanaal) en meteen het pakket met update.json (release.yml) en
-# het SD-kaart-image (image.yml). Een release die een workflow met GITHUB_TOKEN maakt, start die niet vanzelf: daarom
-# roept deze ze aan.
+# Eén knop voor een nieuwe versie (Actions > Release maken > Run workflow, op main): eerst de proef op een pc
+# (pc-test.yml: installeren, bijwerken, herstarten; bij rood geen release), dan het volgende versienummer (v0.0.23 wordt
+# v0.0.24; na PATCH 99 de volgende MINOR), de notities van de gemergde PR's sinds de vorige versie (of eigen tekst), de
+# GitHub-release (gewoon of pre-release = testkanaal) en meteen het pakket met update.json (release.yml) en het
+# SD-kaart-image (image.yml). Een release die een workflow met GITHUB_TOKEN maakt, start die niet vanzelf: daarom roept
+# deze ze aan.
 on:
   workflow_dispatch:
     inputs:
@@ -22,6 +23,10 @@ on:
         description: Korte titel (optioneel), bijvoorbeeld "Ook op een pc"
         type: string
         required: false
+      zonder_proef:
+        description: Alleen in nood (bijvoorbeeld Debian niet bereikbaar) - release zonder de proef op een pc
+        type: boolean
+        default: false
       notities:
         description: Eigen notities (optioneel; leeg = de gemergde PR's sinds de vorige versie)
         type: string
@@ -35,15 +40,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Eerst de proef op een pc (installeren, bijwerken naar deze code, herstarten): bij rood komt er geen release
+  pc-test:
+    if: github.ref == 'refs/heads/main' && !inputs.zonder_proef
+    uses: ./.github/workflows/pc-test.yml
+
   create:
+    needs: pc-test
     runs-on: ubuntu-24.04
     # Alleen vanaf main: een release van een andere branch zou Pi's een versie geven die niet in main staat
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !cancelled() && (needs.pc-test.result == 'success' || inputs.zonder_proef)
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       notes: ${{ steps.notes.outputs.notes }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 

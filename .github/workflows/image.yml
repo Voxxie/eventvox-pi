@@ -33,7 +33,7 @@ jobs:
       # De release: van het release-event, of van "Release maken" (workflow_call); leeg: een proef-image
       RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Versie bepalen
         id: version
@@ -78,7 +78,7 @@ jobs:
 
       - name: Logboek van de opstarttest bewaren
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: opstarttest-${{ steps.version.outputs.name }}
           path: |
@@ -106,7 +106,7 @@ jobs:
 
       - name: Proef-image bewaren
         if: env.RELEASE_TAG == ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: eventvox-pi-${{ steps.version.outputs.name }}
           path: dist/*
