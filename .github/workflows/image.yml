@@ -70,8 +70,7 @@ jobs:
 
       # Een image dat niet opstart of waarvan de eerste inrichting vastloopt, komt niet bij de release
       - name: Opstarttest in een nagebootste Pi 3B (QEMU)
-        # Voorlopig: een mislukte test houdt het image nog niet tegen, tot de test zelf op GitHub bewezen is
-        continue-on-error: true
+        # Bewezen op GitHub (v0.0.21: "Opstarttest geslaagd"): een mislukte test houdt het image tegen (niet aan de release)
         run: |
           sudo chown -R "$USER" dist
           image/qemu-test.sh "dist/eventvox-pi-${{ steps.version.outputs.name }}.img.xz" "$RUNNER_TEMP/qemu-test"
