@@ -39,7 +39,7 @@ Uitgebreid, en de manier met het installatiescript voor een Pi die al draait: **
 | `pi/` | Wat op de Pi in `/opt/eventvox-pi` komt: de agent, de browser-start, bijwerken |
 | `docs/` | De handleiding |
 | `tests/` | Controles zonder Pi (`tests/run.sh`, ook in GitHub Actions) |
-| `.github/workflows/` | Controle bij elke push; een release maakt het pakket, `update.json` en het image |
+| `.github/workflows/` | Controle bij elke pull request en op main; een release maakt het pakket, `update.json` en het image |
 
 Deze repository is **openbaar**: de Pi's downloaden hun updates hier zonder inloggen. Zet er nooit wachtwoorden,
 wifi-sleutels of auth keys in.

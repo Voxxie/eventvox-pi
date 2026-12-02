@@ -1,11 +1,21 @@
 name: Controle
 
-# Bij elke push en pull request: de scripts (shellcheck, bash -n), update.sh met nagebootste pakketten en de agent tegen
+# Bij een pull request en op main: de scripts (shellcheck, bash -n), update.sh met nagebootste pakketten en de agent tegen
 # een echte Chromium met debugpoort (tests/agent.test.mjs). Lokaal: tests/run.sh
 on:
+  # Een pull request, en main na een merge; niet ook elke push naar een branch (dan liep alles dubbel bij een PR).
+  # Alleen tekst (Markdown, docs/) slaat hem over.
   push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
+
+# Een nieuwere push naar dezelfde pull request stopt de run die nog liep voor de vorige
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
