@@ -539,10 +539,14 @@ test('every printer the Pi finds is reported (USB by serial number, the network 
     const usb = await until(async () => (await status(page)).printers?.find((p) => p.kind === 'usb' && p.connected));
     assert.deepEqual(usb, { uid: 'usb:0519:0003:STAR1234x', kind: 'usb', model: 'Star TSP143IIIU', device: lp, connected: true });
 
-    // A network printer (ESC/POS on port 9100) turns up (the checks only connect: those bring no bytes): found by the scan, its MAC address from the ARP table
+    // A network printer (ESC/POS on port 9100) turns up (the checks only connect: those bring no bytes). Not searched for
+    // until EventVOX turns printer_scan on for this terminal; then found by the scan, its MAC address from the ARP table
     const got = [];
     const net = createNetServer((c) => { const parts = []; c.on('data', (d) => parts.push(d)); c.on('end', () => { if (parts.length) got.push(Buffer.concat(parts)); }); c.on('error', () => {}); });
     await new Promise((r) => net.listen(NETP, '127.0.0.1', r));
+    await wait(2500);
+    assert.ok(!(await status(page)).printers.some((p) => p.kind === 'network'), 'no searching by default');
+    await page.evaluate(() => window.WebKiosk.applySettings(JSON.stringify({ version: 50, values: { printer_scan: true } })));
     const np = await until(async () => (await status(page)).printers?.find((p) => p.kind === 'network'), 10000);
     assert.deepEqual(np, { uid: 'net:00:11:62:aa:bb:cc', kind: 'network', model: `Netwerkprinter 127.0.0.1:${NETP}`, address: '127.0.0.1', device: `127.0.0.1:${NETP}`, connected: true });
     assert.match(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Netwerkprinter gevonden/);
@@ -573,6 +577,12 @@ test('every printer the Pi finds is reported (USB by serial number, the network 
     assert.equal((await status(page)).printers.find((p) => p.uid === np.uid).error, 'Netwerkprinter niet bereikbaar');
     assert.deepEqual(await printBon(page, { id: 'job-n5', document: BON(base), width_mm: 80, printer: { uid: np.uid, lang: 'escpos', cut: 'full' } }),
         { id: 'job-n5', ok: false, error: 'Netwerkprinter niet bereikbaar' });
+    // Turned off again: what the search found is forgotten
+    await new Promise((r) => net.listen(NETP, '127.0.0.1', r));
+    await until(async () => (await status(page)).printers?.find((p) => p.uid === np.uid && p.connected), 10000);
+    await page.evaluate(() => window.WebKiosk.applySettings(JSON.stringify({ version: 51, values: {} })));
+    await until(async () => !(await status(page)).printers.some((p) => p.kind === 'network'), 10000);
+    await new Promise((r) => net.close(r));
     rmSync(join(dir, 'idProduct'));
     rmSync(join(dir, 'serial'));
     rmSync(lp);

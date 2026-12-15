@@ -67,15 +67,16 @@ LOG_LINES = 300
 # Alleen op deze pagina's komt window.WebKiosk (de scanterminal, ook op een eigen domein: zie PAGE_MATCH in de config)
 DEFAULT_PAGE_MATCH = r'^https://([a-z0-9-]+\.)*eventvox\.nl/scanterminal'
 # Instellingen uit EventVOX die een Pi gebruikt; de rest (NFC, trillen, volume, ...) hoort bij de Zebra
-SETTINGS = {'update_channel': ('stable', 'beta'), 'auto_update': bool, 'nightly_reload': bool, 'nightly_hour': (0, 23)}
+SETTINGS = {'update_channel': ('stable', 'beta'), 'auto_update': bool, 'nightly_reload': bool, 'nightly_hour': (0, 23), 'printer_scan': bool}
 # Nachtelijk bijwerken staat standaard uit (sinds 0.0.14): bijwerken als iemand het in EventVOX vraagt, of aanzetten
 # Met een bonprinter: de kassa wekt de Pi via het lokale netwerk (http://<ip>:8787/wake) na het versturen van een bon,
 # zodat de scanterminal hem meteen ophaalt in plaats van bij de volgende ronde (3 s). Alleen een seintje: de bon zelf
 # komt altijd via EventVOX, dus wie de wekker aanroept kan niets printen of lezen. Hoogstens een paar keer per seconde.
 WAKE_PORT_DEFAULT = 8787
 WAKE_MIN_S = 0.3
-# Netwerkprinters: de /24 van de Pi afzoeken op poort 9100 (hoogstens elke 10 minuten, PRINTER_SCAN=0: nooit), de
-# gevonden printers elke 20 s nagaan; een printer die een uur niet bereikbaar was valt weg (tot hij weer gevonden wordt)
+# Netwerkprinters: alleen met de instelling printer_scan uit EventVOX (standaard uit: op een netwerk van anderen lijkt
+# het op een poortscan; PRINTER_SCAN=1 of 0 in de config gaat voor) de /24 van de Pi afzoeken op poort 9100, meteen en
+# daarna elke 10 minuten; de gevonden printers elke 20 s nagaan; een printer die een uur niet bereikbaar was valt weg
 SCAN_EVERY_S = float(os.environ.get('EVX_PI_SCAN_EVERY') or 600)
 NET_CHECK_S = float(os.environ.get('EVX_PI_NET_CHECK') or 20)
 NET_FORGET_S = 3600
@@ -83,7 +84,7 @@ MAX_PRINTERS = 16
 PRINTER_DIR = os.environ.get('EVX_PI_PRINTER_DIR', '/dev/usb')
 ARP = os.environ.get('EVX_PI_ARP', '/proc/net/arp')
 LAN_NETS = [ipaddress.IPv4Network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]   # RFC 1918
-DEFAULTS = {'update_channel': 'stable', 'auto_update': False, 'nightly_reload': True, 'nightly_hour': 4}
+DEFAULTS = {'update_channel': 'stable', 'auto_update': False, 'nightly_reload': True, 'nightly_hour': 4, 'printer_scan': False}
 
 
 class PrintProblem(Exception):
@@ -890,7 +891,11 @@ class Agent:
         return dev.strip() or None
 
     def scan_on(self):
-        return (os.environ.get('EVX_PI_PRINTER_SCAN') or self.cfg.get('PRINTER_SCAN') or '1').strip() != '0'
+        """Netwerkprinters zoeken: EVX_PI_PRINTER_SCAN of PRINTER_SCAN (1/0) in de config, anders de instelling uit EventVOX"""
+        forced = (os.environ.get('EVX_PI_PRINTER_SCAN') or self.cfg.get('PRINTER_SCAN') or '').strip()
+        if forced in ('0', '1'):
+            return forced == '1'
+        return self.setting('printer_scan') is True
 
     def printers_now(self):
         """
@@ -947,7 +952,16 @@ class Agent:
         last_scan = None
         while True:
             try:
-                if self.scan_on() and (last_scan is None or time.monotonic() - last_scan >= SCAN_EVERY_S):
+                on = self.scan_on()
+                if not on and last_scan is not None:
+                    # Uitgezet: vergeten wat het zoeken vond (een printer uit PRINTER_DEVICE blijft)
+                    last_scan = None
+                    manual = self.manual_device()
+                    net = printer.network(manual) if manual else None
+                    with self.net_lock:
+                        for uid in [u for u, p in self.net_printers.items() if printer.network(p['device']) != net]:
+                            del self.net_printers[uid]
+                if on and (last_scan is None or time.monotonic() - last_scan >= SCAN_EVERY_S):
                     last_scan = time.monotonic()
                     self.scan_network()
                 self.check_net_printers()

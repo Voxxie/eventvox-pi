@@ -54,7 +54,8 @@
   ESC/POS-afbeelding (`GS v 0`) naar de printer die EventVOX bij de bon noemt (`/dev/usb/lpN`, of een netwerkprinter
   op poort 9100) (`printer.py`). Star of ESC/POS: wat in EventVOX gekozen is, anders `PRINTER_LANG`, anders via USB de
   fabrikant (Star: 0519). De agent meldt alle printers die hij vindt (`getStatus().printers`): USB via sysfs (uid op
-  fabrikant, product en serienummer), en op het netwerk: elke 10 minuten de /24 van de Pi op poort 9100 (een verbinding
+  fabrikant, product en serienummer), en op het netwerk (alleen met de kiosk-instelling `printer_scan`, standaard uit):
+  meteen en daarna elke 10 minuten de /24 van de Pi op poort 9100 (een verbinding
   openen en meteen sluiten, niets sturen), het MAC-adres uit de ARP-tabel, het model uit de titel van de webpagina van de
   printer; gevonden printers elke 20 s nagaan. Met een printer aangesloten luistert de agent op het lokale netwerk op poort 8787
   (`WAKE_PORT` in `/etc/eventvox-pi/config`, 0 = uit) naar `/wake`: een kassa wekt zo de scanterminal, die dan meteen

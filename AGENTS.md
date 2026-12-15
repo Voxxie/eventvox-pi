@@ -27,8 +27,9 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    Star Graphic Mode of ESC/POS (`GS v 0`; `lang` uit EventVOX, anders `PRINTER_LANG`, anders USB-fabrikant 0519 = Star,
    de rest ESC/POS), het antwoord als event `webkiosk-print { id, ok, error? }`; `hasPrinter()`;
    `getStatus().printers [{ uid, kind usb|network, model?, address?, device, connected, error? }]` (hoogstens 16): USB op
-   `usb:<vid>:<pid>:<serienummer>` (anders `usbport:<serienummer Pi>:<poort>`), netwerk op `net:<MAC>` (de /24 elke 10
-   minuten op 9100 afzoeken, `PRINTER_SCAN=0` uit; `PRINTER_DEVICE=host[:poort]` voor een printer achter een router);
+   `usb:<vid>:<pid>:<serienummer>` (anders `usbport:<serienummer Pi>:<poort>`), netwerk op `net:<MAC>` (alleen met de instelling
+   `printer_scan` uit EventVOX, standaard uit: de /24 meteen en elke 10 minuten op 9100 afzoeken; `PRINTER_SCAN=1|0` in de
+   config gaat voor; `PRINTER_DEVICE=host[:poort]` werkt altijd, ook achter een router);
    `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port? }` (backend
    `KioskDevices::kioskStatus`). Wekker: met een printer luistert de agent op het LAN (poort 8787, `WAKE_PORT`, 0 = uit)
    naar `/wake`; dat roept alleen `window.__evxPiWake` aan (event `webkiosk-print-wake`, de scanterminal haalt meteen

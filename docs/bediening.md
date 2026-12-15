@@ -37,10 +37,13 @@ aan, of zet een bonprinter op hetzelfde netwerk. De Pi vindt ze zelf en meldt ze
 - **Via USB**: elke printer die als `/dev/usb/lp0`, `lp1`, ... verschijnt. EventVOX herkent hem aan zijn serienummer:
   sluit je hem aan een andere Pi aan, dan houdt hij zijn naam en instellingen. (Een printer zonder serienummer wordt
   herkend aan de USB-poort van die Pi.)
-- **Op het netwerk**: elke 10 minuten zoekt de Pi in zijn eigen netwerk (de /24, zoals 192.168.1.1–254) naar printers
-  op poort 9100, en herkent ze aan hun MAC-adres. Zien meer Pi's dezelfde printer, dan is het in EventVOX **één printer**,
-  en kan **elke** Pi die hem ziet de bon printen: valt er een uit, dan print een andere. Uitzetten: `PRINTER_SCAN=0` in
-  `/etc/eventvox-pi/config`.
+- **Op het netwerk**: alleen als je het per terminal aanzet in EventVOX: *Kiosk-instellingen* → **Netwerkprinters
+  zoeken** (standaard uit). Dan zoekt de Pi meteen en daarna elke 10 minuten in zijn eigen netwerk (de /24, zoals
+  192.168.1.1–254) naar printers op poort 9100, en herkent ze aan hun MAC-adres. Zet het alleen aan op een netwerk dat
+  van jou is of waar het mag: op het netwerk van een locatie lijkt het op een poortscan. Zien meer Pi's dezelfde printer,
+  dan is het in EventVOX **één printer**, en kan **elke** Pi die hem ziet de bon printen: valt er een uit, dan print een
+  andere. Zet het daarom aan op twee Pi's bij dezelfde printer. Vastzetten op de Pi zelf: `PRINTER_SCAN=1` of `0` in
+  `/etc/eventvox-pi/config` (gaat voor EventVOX).
 
 In EventVOX staan ze bij **Terminals → Bonprinters**, eerst als *Nieuw* en uit. Kies **Instellen en aanzetten**, geef
 de printer een naam (bijvoorbeeld *Bonprinter bar*) en zet hem aan; daar kies je ook de printertaal en het snijden. Op
@@ -72,7 +75,8 @@ Een printer via USB moet op Linux als `/dev/usb/lp0` verschijnen (USB *Printer C
 Class* staat niet). Zie je hem niet in EventVOX als aangesloten, kijk dan bij [problemen](problemen.md).
 
 **Een printer op het netwerk** (bijvoorbeeld een TSP143IIILAN of een TM-T20III met netwerkaansluiting) vindt de Pi
-vanzelf als hij in hetzelfde netwerk staat. Staat hij in een ander netwerk (achter een router), zet dan zijn adres in
+vanzelf als hij in hetzelfde netwerk staat en *Netwerkprinters zoeken* aan staat. Zonder zoeken, of in een ander netwerk
+(achter een router), zet je zijn adres in
 `/etc/eventvox-pi/config` (via SSH) en herstart de Pi (*Pi herstarten*):
 
 ```
