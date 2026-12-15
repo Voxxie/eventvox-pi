@@ -78,7 +78,7 @@
         setSshKeys: function (json) { send({ type: 'ssh', value: String(json) }); },
         /** Of er een bonprinter aan zit (via USB of op het netwerk, die de agent ziet) */
         hasPrinter: function () { return !!(state.status && state.status.printer && state.status.printer.connected); },
-        /** Een kassabon { id, document (HTML), width_mm 58|80, printer? { uid, lang, cut } } printen; het antwoord komt als event webkiosk-print */
+        /** Een kassabon { id, document (HTML, of null met drawer: alleen de lade), width_mm 58|80, printer? { uid, lang, cut }, drawer? (kassalade open) } printen; het antwoord komt als event webkiosk-print */
         print: function (json) { send({ type: 'print', value: String(json) }); },
     };
     wifiEvent();

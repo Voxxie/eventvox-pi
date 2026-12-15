@@ -21,16 +21,19 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    wifi-netwerken uit EventVOX; `ssh_version`/`ssh_result` en `setSshKeys(json)` de SSH-sleutels van de beheerders. Opdrachten: `reload`, `restart` (browser), `reboot`, `update` (alles: EventVOX-Pi en apt, herstart bij iets nieuws), `update_app` (alleen EventVOX-Pi: agent en browser opnieuw, geen herstart), `locate`, `refresh_screen` (Scherm opfrissen, `pi/refresh.js`), `connect_signin`, `connect_signout`.
    `connect { installed, signed_in, verify_url?, verify_until? }`: Raspberry Pi Connect; de koppellink alleen zolang hij
    op goedkeuring wacht en nooit in het logboek.
-   Bonprinter (`pi/printer.py`): `print(json { id, document, width_mm, printer? { uid, lang, cut } })` print een kassabon
+   Bonprinter (`pi/printer.py`): `print(json { id, document, width_mm, printer? { uid, lang, cut }, drawer? })` print een kassabon
    op de printer met dat uid (alleen een printer die de Pi zelf kent, nooit een apparaat uit EventVOX; zonder `printer` of
    met `legacy:`: de printer uit de config of de eerste die hij ziet) via USB (`/dev/usb/lpN`) of het netwerk (9100), in
    Star Graphic Mode of ESC/POS (`GS v 0`; `lang` uit EventVOX, anders `PRINTER_LANG`, anders USB-fabrikant 0519 = Star,
-   de rest ESC/POS), het antwoord als event `webkiosk-print { id, ok, error? }`; `hasPrinter()`;
-   `getStatus().printers [{ uid, kind usb|network, model?, address?, device, connected, error? }]` (hoogstens 16): USB op
+   de rest ESC/POS), het antwoord als event `webkiosk-print { id, ok, error? }`; `drawer: true` opent eerst de kassalade
+   (Star BEL, ESC/POS `ESC p 0`), `document: null` met `drawer`: alleen de lade; `hasPrinter()`;
+   `getStatus().printers [{ uid, kind usb|network, model?, address?, device, connected, error? }]` (hoogstens 16; `error`
+   ook wat de printer zelf meldt, elke 20 s gevraagd: USB via usblp, netwerk ESC/POS `DLE EOT 1/2/4`, Star `ESC ACK SOH`
+   (ASB), niet tijdens een bon; een ongeldige opdracht is geen printerfout): USB op
    `usb:<vid>:<pid>:<serienummer>` (anders `usbport:<serienummer Pi>:<poort>`), netwerk op `net:<MAC>` (alleen met de instelling
    `printer_scan` uit EventVOX, standaard uit: de /24 meteen en elke 10 minuten op 9100 afzoeken; `PRINTER_SCAN=1|0` in de
    config gaat voor; `PRINTER_DEVICE=host[:poort]` werkt altijd, ook achter een router);
-   `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port? }` (backend
+   `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port?, drawer: true }` (drawer: deze Pi kan de lade openen, dan geeft EventVOX ook een opdracht zonder bon) (backend
    `KioskDevices::kioskStatus`). Wekker: met een printer luistert de agent op het LAN (poort 8787, `WAKE_PORT`, 0 = uit)
    naar `/wake`; dat roept alleen `window.__evxPiWake` aan (event `webkiosk-print-wake`, de scanterminal haalt meteen
    op), hoogstens elke 0,3 s, nooit een bon of gegevens; `wake_ip` alleen een RFC 1918-adres. De enige poort op het LAN.

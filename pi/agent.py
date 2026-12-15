@@ -91,6 +91,10 @@ class PrintProblem(Exception):
     """Een bon die niet geprint is, met een tekst voor de kassa (Papier op, Geen printer aangesloten, ...)"""
 
 
+class BadJob(PrintProblem):
+    """Een opdracht die niet klopt (geen bon): geen probleem van de printer, dus niet bij de printer gemeld"""
+
+
 # De schermafbeelding van een bon (PNG, base64) naar 1 bit per punt: zwart is donkerder dan de helft, w punten breed
 # (rechts afgesneden of wit aangevuld), h regels; als base64
 TO_BITS = '''(async function (png, w, h) {
@@ -509,6 +513,8 @@ class Agent:
         self.net_printers = {}    # uid -> netwerkprinter { uid, kind, model, address, device, connected, seen_at }
         self.net_lock = threading.Lock()
         self.print_errors = {}    # uid -> de fout van de laatste bon op die printer
+        self.status_errors = {}   # uid -> wat de printer zelf meldt (Papier op, Klep open), elke NET_CHECK_S gevraagd
+        self.langs = {}           # uid -> de taal uit EventVOX (de laatste bon), voor de statusvraag
 
     def save(self):
         write_json('state.json', self.state)
@@ -912,7 +918,7 @@ class Agent:
         out = []
         for p in found[:MAX_PRINTERS]:
             p = {k: v for k, v in p.items() if v is not None}
-            err = self.print_errors.get(p['uid'])
+            err = self.status_errors.get(p['uid']) or self.print_errors.get(p['uid'])
             if not p['connected']:
                 p['error'] = 'Netwerkprinter niet bereikbaar' if p['kind'] == 'network' else 'Geen printer aangesloten'
             elif err:
@@ -930,7 +936,8 @@ class Agent:
     def printer_state(self):
         """Voor getStatus(): { connected, model?, error?, printed, last_printed_at? }; nooit wat er op de bon stond"""
         ready = [p for p in self.printers_now() if p['connected']]
-        out = {'connected': self.printer_there(), 'printed': int(self.state.get('printed', 0))}
+        # drawer: deze Pi kan de kassalade openen (EventVOX geeft hem dan ook een opdracht zonder bon)
+        out = {'connected': self.printer_there(), 'printed': int(self.state.get('printed', 0)), 'drawer': True}
         m = ready[0].get('model') if ready else None
         if not m and out['connected']:
             m = printer.model(printer.device_path(self.cfg), SYSFS)
@@ -965,6 +972,7 @@ class Agent:
                     last_scan = time.monotonic()
                     self.scan_network()
                 self.check_net_printers()
+                self.check_usb_status()
             except (OSError, ValueError) as e:
                 self.log.add('Printers zoeken: ' + type(e).__name__)
             time.sleep(NET_CHECK_S)
@@ -996,6 +1004,19 @@ class Agent:
         for host in printer.scan(hosts, port)[:MAX_PRINTERS]:
             self.remember(self.net_entry(host, port))
 
+    def lang_for(self, uid, dev):
+        """De taal van een printer: uit EventVOX (de laatste bon), anders zoals bij printen (config, USB-fabrikant, ESC/POS)"""
+        return self.langs.get(uid) or printer.language(self.cfg, dev, SYSFS)
+
+    def check_usb_status(self):
+        """Wat de USB-printers zelf melden (usblp): Papier op, offline; ook zonder bon, zodat de kassa het meteen ziet"""
+        for p in printer.usb_printers(SYSFS, PRINTER_DIR, serial()):
+            problem = printer.status_error(p['device']) if p['connected'] else None
+            if problem:
+                self.status_errors[p['uid']] = problem
+            else:
+                self.status_errors.pop(p['uid'], None)
+
     def check_net_printers(self):
         manual = self.manual_device()
         net = printer.network(manual) if manual else None
@@ -1005,7 +1026,19 @@ class Agent:
             self.remember(self.net_entry(net[0], net[1]))
         now = time.monotonic()
         for p in known:
-            ok = printer.reachable(p['device'])
+            # Niet tijdens een bon (één verbinding tegelijk); dan blijft de vorige stand staan
+            if not self.print_lock.acquire(blocking=False):
+                continue
+            try:
+                ok, problem = printer.net_status(p['device'], self.lang_for(p['uid'], p['device']))
+            finally:
+                self.print_lock.release()
+            if ok and problem:
+                if self.status_errors.get(p['uid']) != problem:
+                    self.log.add('Netwerkprinter meldt: ' + problem)
+                self.status_errors[p['uid']] = problem
+            else:
+                self.status_errors.pop(p['uid'], None)
             with self.net_lock:
                 cur = self.net_printers.get(p['uid'])
                 if not cur:
@@ -1053,8 +1086,8 @@ class Agent:
 
     def print_job(self, raw):
         """
-        Een bon uit WebKiosk.print({ id, document, width_mm, printer? { uid, device, lang, cut } }): tekenen, printen en
-        het antwoord aan de pagina. printer: op welke printer (uid uit printers_now) en hoe; zonder (een oudere EventVOX)
+        Een bon uit WebKiosk.print({ id, document, width_mm, printer? { uid, device, lang, cut }, drawer? }): tekenen,
+        printen en het antwoord aan de pagina; drawer: ook de kassalade openen (zonder document: alleen de lade). printer: op welke printer (uid uit printers_now) en hoe; zonder (een oudere EventVOX)
         de printer uit de config of /dev/usb/lp0.
         """
         try:
@@ -1065,13 +1098,19 @@ class Agent:
         if not isinstance(jid, str) or not re.fullmatch(r'[0-9A-Za-z-]{1,64}', jid):
             return
         with self.print_lock:   # één bon tegelijk
+            bad = False
             try:
                 height = self.print_now(job)
                 ok, error = True, None
-                self.state['printed'] = int(self.state.get('printed', 0)) + 1
-                self.state['printed_at'] = int(time.time())
-                self.save()
-                self.log.add(f'Bon geprint ({height // 8} mm)')
+                if height:
+                    self.state['printed'] = int(self.state.get('printed', 0)) + 1
+                    self.state['printed_at'] = int(time.time())
+                    self.save()
+                    self.log.add(f'Bon geprint ({height // 8} mm)' + (', lade open' if job.get('drawer') is True else ''))
+                else:
+                    self.log.add('Kassalade geopend')
+            except BadJob as e:
+                ok, error, bad = False, str(e)[:200], True
             except PrintProblem as e:
                 ok, error = False, str(e)[:200]
             except (OSError, ConnectionError, RuntimeError, ValueError, KeyError, TypeError) as e:
@@ -1080,9 +1119,12 @@ class Agent:
                 self.log.add('Printen: ' + str(e)[:160])
             if error:
                 self.log.add('Bon niet geprint: ' + error)
-            self.print_error = error
+            if not bad:
+                self.print_error = error
             target = job.get('printer') if isinstance(job.get('printer'), dict) else {}
-            if isinstance(target.get('uid'), str):
+            if isinstance(target.get('uid'), str) and not bad:
+                if target.get('lang') in printer.LANGS:
+                    self.langs[target['uid'][:120]] = target['lang']
                 if error:
                     self.print_errors[target['uid'][:120]] = error
                 else:
@@ -1097,23 +1139,33 @@ class Agent:
                 pass
 
     def print_now(self, job):
-        """Tekenen en naar de printer; geeft de hoogte in punten. Wat de kassa moet weten: PrintProblem met een tekst."""
+        """
+        Tekenen en naar de printer; geeft de hoogte in punten (0: alleen de kassalade). Wat de kassa moet weten:
+        PrintProblem met een tekst.
+        """
         doc = job.get('document')
-        if not isinstance(doc, str) or not doc.strip() or len(doc) > 2 * 1024 * 1024:
-            raise PrintProblem('Ongeldige bon')
+        kick = job.get('drawer') is True
+        if doc is None and kick:
+            doc = None   # alleen de lade
+        elif not isinstance(doc, str) or not doc.strip() or len(doc) > 2 * 1024 * 1024:
+            raise BadJob('Ongeldige bon')
         width = job.get('width_mm') if job.get('width_mm') in (58, 80) else 80
         dev, lang, cut = self.target(job.get('printer'))
         net = printer.network(dev)
         if not (printer.reachable(dev) if net else os.path.exists(dev)):
             raise PrintProblem('Netwerkprinter niet bereikbaar' if net else 'Geen printer aangesloten')
         problem = printer.status_error(dev)
-        if problem:
+        if problem and doc is not None:
             raise PrintProblem(problem)
-        dots = printer.dots_for(width, self.cfg)
-        bits, height, cuts = self.render(doc, width, dots)
-        make = printer.raster if (lang or printer.language(self.cfg, dev, SYSFS)) == 'star' else printer.escpos
+        lang = lang or printer.language(self.cfg, dev, SYSFS)
+        data, height = (printer.drawer(lang) if kick else b''), 0
+        if doc is not None:
+            dots = printer.dots_for(width, self.cfg)
+            bits, height, cuts = self.render(doc, width, dots)
+            make = printer.raster if lang == 'star' else printer.escpos
+            data += make(bits, dots // 8, height, cuts, cut or printer.cut_mode(self.cfg))
         try:
-            printer.write(dev, make(bits, dots // 8, height, cuts, cut or printer.cut_mode(self.cfg)))
+            printer.write(dev, data)
         except TimeoutError:
             raise PrintProblem('Printer reageert niet') from None
         except PermissionError:
