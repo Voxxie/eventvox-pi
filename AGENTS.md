@@ -21,8 +21,9 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    wifi-netwerken uit EventVOX; `ssh_version`/`ssh_result` en `setSshKeys(json)` de SSH-sleutels van de beheerders. Opdrachten: `reload`, `restart` (browser), `reboot`, `update` (alles: EventVOX-Pi en apt, herstart bij iets nieuws), `update_app` (alleen EventVOX-Pi: agent en browser opnieuw, geen herstart), `locate`, `refresh_screen` (Scherm opfrissen, `pi/refresh.js`), `connect_signin`, `connect_signout`.
    `connect { installed, signed_in, verify_url?, verify_until? }`: Raspberry Pi Connect; de koppellink alleen zolang hij
    op goedkeuring wacht en nooit in het logboek.
-   Bonprinter (`pi/printer.py`): `print(json { id, document, width_mm })` print een kassabon via USB (Star TSP100III,
-   `/dev/usb/lp0`, Star Graphic Mode), het antwoord als event `webkiosk-print { id, ok, error? }`; `hasPrinter()`;
+   Bonprinter (`pi/printer.py`): `print(json { id, document, width_mm })` print een kassabon via USB (`/dev/usb/lp0`) of
+   een netwerkprinter (`PRINTER_DEVICE=host[:poort]`, 9100), in Star Graphic Mode of ESC/POS (`GS v 0`; `PRINTER_LANG`,
+   anders USB-fabrikant 0519 = Star, de rest ESC/POS), het antwoord als event `webkiosk-print { id, ok, error? }`; `hasPrinter()`;
    `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port? }` (backend
    `KioskDevices::kioskStatus`). Wekker: met een printer luistert de agent op het LAN (poort 8787, `WAKE_PORT`, 0 = uit)
    naar `/wake`; dat roept alleen `window.__evxPiWake` aan (event `webkiosk-print-wake`, de scanterminal haalt meteen
@@ -42,7 +43,7 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
 | `install.sh` | Installeren (root); los gedownload haalt hij eerst het pakket van de nieuwste release |
 | `pi/agent.py` | De agent: Chrome DevTools Protocol (eigen kleine websocket, standaardbibliotheek van Python 3); leest ook NFC-lezers zonder toetsenbord-modus (PC/SC, pyscard) en typt het nummer als toetsaanslagen + Enter (de scanterminal leest `keydown`) |
 | `pi/bridge.js` / `pi/locate.js` / `pi/maintenance.js` / `pi/refresh.js` | `window.WebKiosk` in de scanterminal / Zoek mij / Onderhoud op het scherm (tijdens bijwerken en voor herstarten) / Scherm opfrissen |
-| `pi/printer.py` | Bonprinter: Star Graphic Mode (raster, snijden tussen de tickets), printerstatus (usblp), schrijven met een time-out; de agent tekent de bon (`render()`) |
+| `pi/printer.py` | Bonprinter: Star Graphic Mode of ESC/POS (raster, snijden tussen de tickets), USB of netwerk (9100), printerstatus (usblp), schrijven met een time-out; de agent tekent de bon (`render()`) |
 | `pi/kiosk.sh` | Chromium-lus (labwc autostart) |
 | `pi/splash.py` / `pi/logo.tga` | Het logo bij opstarten en afsluiten, rechtstreeks op de framebuffer (`eventvox-pi-splash.service`), met een voortgangsbalk naar de vorige opstartduur (`--progress`, eigen dienst die niets ophoudt). Nooit via de initramfs, `config.txt` of `cmdline.txt` (0.0.6 tot 0.0.9 startten daardoor niet) |
 | `pi/update.sh` | Bijwerken: pakket (SHA-256) en apt; herstart alleen als er iets nieuws was |
@@ -52,7 +53,7 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
 | `pi/identity.sh` | `/usr/local/sbin/eventvox-pi-identity` (als root, bij elke start): eigen naam en SSH-sleutels per toestel; op een pc ook het serienummer (BIOS, anders product-UUID of machine-id) in `/var/lib/eventvox-pi/serial` |
 | `image/` | Het SD-kaart-image (`qemu-test.sh`: opstarttest in een nagebootste Pi 3B, in `image.yml` vóór het uploaden; mislukt hij, dan komt het image niet bij de release; `build.sh`: officieel Raspberry Pi OS Lite 64-bit + pakketten + `/opt/eventvox-pi-kit`; `firstboot.sh`: wacht op gebruiker uit Imager, `install.sh --firstboot`, herstart; `manifest.py`: beschrijving voor Imager met `init_format` van het basis-image). Workflow `image.yml` (arm64-runner). |
 | `.github/workflows/` | `check.yml` (tests), `pc-test.yml` (`image/pc-test.sh`: kale Debian 13 in QEMU/KVM, install.sh, herstart, controle dat Chromium met het BIOS-serienummer start en WebKiosk het pc-model geeft; schermafbeelding als artifact; bij elke PR die install.sh of pi/ raakt), `release.yml` (pakket + update.json), `image.yml` (SD-kaart-image), `new-release.yml` (*Release maken*: eerst `pc-test.yml`, dan één knop, volgend versienummer, notities, release, roept `release.yml` en `image.yml` aan via `workflow_call`) |
-| `tests/` | `run.sh`: shellcheck, `update.test.sh`, `wifi.test.sh`, `ssh.test.sh`, `cleanup.test.sh`, `firstboot.test.sh`, `install-connect.test.sh`, `install-packages.test.sh` (installable() met pipefail), `splash.test.sh`, `identity.test.sh` (naam, serienummer, model, wifi-interface op Pi en pc), `agent.test.mjs` |
+| `tests/` | `run.sh`: shellcheck, `update.test.sh`, `wifi.test.sh`, `ssh.test.sh`, `cleanup.test.sh`, `firstboot.test.sh`, `install-connect.test.sh`, `install-packages.test.sh` (installable() met pipefail), `splash.test.sh`, `identity.test.sh` (naam, serienummer, model, wifi-interface op Pi en pc), `printer.test.py` (ESC/POS, netwerkprinter), `agent.test.mjs` |
 
 ## Pi of pc
 `install.sh` werkt ook op een x86-pc met Debian 13+ zonder bureaublad (`PLATFORM=pc`: geen Raspberry Pi in

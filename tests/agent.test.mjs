@@ -5,7 +5,7 @@
 //   FRONTEND=/pad/naar/eventvox-frontend node --test …  ook tegen de echte scanterminal van EventVOX
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -45,6 +45,13 @@ before(async () => {
     mkdirSync(join(stateDir, 'home'));
     mkdirSync(join(stateDir, 'rpic'));
     mkdirSync(join(stateDir, 'units'));
+    // Een nagebootst /sys: netwerk en DMI van de echte, plus een USB-printer achter lp0 (de fabrikant zet de test)
+    const sys = join(stateDir, 'sys');
+    mkdirSync(join(sys, 'class', 'usbmisc', 'lp0'), { recursive: true });
+    mkdirSync(join(sys, 'devices', 'usb1', '1-1', '1-1:1.0'), { recursive: true });
+    for (const d of ['net', 'dmi']) if (existsSync(`/sys/class/${d}`)) symlinkSync(`/sys/class/${d}`, join(sys, 'class', d));
+    symlinkSync(join(sys, 'devices', 'usb1', '1-1', '1-1:1.0'), join(sys, 'class', 'usbmisc', 'lp0', 'device'));
+    usbPrinter('0519', 'Star', 'TSP143IIIU');
     agent = spawn('python3', [AGENT], {
         env: { ...process.env, EVX_PI_CDP: `http://127.0.0.1:${PORT}`, EVX_PI_STATE: stateDir, EVX_PI_DRYRUN: '1', EVX_PI_TICK: '0.3',
             // Wifi: wifi.py zonder sudo, met een nagebootste nmcli
@@ -53,7 +60,7 @@ before(async () => {
             EVX_PI_NFC_FAKE: join(stateDir, 'nfc'), EVX_PI_SYSTEMCTL: fileURLToPath(new URL('./fake-systemctl', import.meta.url)), FAKE_SYSTEMCTL: join(stateDir, 'units'), NMCLI: fileURLToPath(new URL('./fake-nmcli', import.meta.url)), FAKE_NM: stateDir,
             EVX_PI_ROOT_FAIL: join(stateDir, 'root-fail'),
             // De bonprinter: een bestand in plaats van /dev/usb/lp0 (er pas als de test hem "aansluit")
-            EVX_PI_PRINTER: join(stateDir, 'lp0'), EVX_PI_WAKE_PORT: String(WAKE),
+            EVX_PI_PRINTER: join(stateDir, 'lp0'), EVX_PI_WAKE_PORT: String(WAKE), EVX_PI_SYSFS: join(stateDir, 'sys'),
             EVX_PI_RPI_CONNECT: fileURLToPath(new URL('./fake-rpi-connect', import.meta.url)), FAKE_RPIC: join(stateDir, 'rpic'),
             EVX_PI_PAGE_MATCH: '^http://127\\.0\\.0\\.1:\\d+/scanterminal' },
     });
@@ -347,6 +354,41 @@ test('Raspberry Pi Connect from EventVOX: a sign-in link in the status until app
 });
 
 // Star Graphic Mode (printer.py) terug naar regels: hoeveel regels, de breedste regel, waar gesneden wordt, zwarte punten
+// Welke USB-printer er achter lp0 hangt (fabrikantcode, zoals in /sys)
+function usbPrinter(vendor, manufacturer, product) {
+    const dir = join(stateDir, 'sys', 'devices', 'usb1', '1-1');
+    writeFileSync(join(dir, 'idVendor'), vendor + '\n');
+    writeFileSync(join(dir, 'manufacturer'), manufacturer + '\n');
+    writeFileSync(join(dir, 'product'), product + '\n');
+}
+
+// ESC/POS (printer.escpos) terug naar regels: zoals parseStar
+function parseEscpos(buf) {
+    const out = { init: false, rows: 0, widest: 0, cuts: [], black: 0, cutEnd: null };
+    let i = 0;
+    while (i < buf.length) {
+        if (buf[i] === 0x1b && buf[i + 1] === 0x40) { out.init = true; i += 2; }
+        else if (buf[i] === 0x1d && buf[i + 1] === 0x76 && buf[i + 2] === 0x30) {
+            const w = buf[i + 4] + buf[i + 5] * 256;
+            const h = buf[i + 6] + buf[i + 7] * 256;
+            assert.ok(h <= 128, `strook van ${h} regels`);
+            for (let k = 0; k < w * h; k++) for (let b = buf[i + 8 + k]; b; b &= b - 1) out.black++;
+            out.widest = Math.max(out.widest, w);
+            out.rows += h;
+            i += 8 + w * h;
+        } else if (buf[i] === 0x1b && buf[i + 1] === 0x4a) { out.rows += buf[i + 2]; i += 3; }
+        else if (buf[i] === 0x1d && buf[i + 1] === 0x56) {
+            const kind = String.fromCharCode(buf[i + 2]);
+            i += 4;
+            if (i >= buf.length) out.cutEnd = kind;
+            else out.cuts.push(out.rows);
+        } else {
+            throw new Error(`onbekende byte ${buf[i]} op ${i}`);
+        }
+    }
+    return out;
+}
+
 function parseStar(buf) {
     const ESC = 0x1b;
     const out = { header: [], rows: 0, widest: 0, cuts: [], black: 0, end: false };
@@ -393,7 +435,7 @@ async function printBon(page, job) {
     }), job);
 }
 
-test('a kassabon prints on a USB printer as Star raster: drawn without scripts or network, cut per ticket; no printer: a clear error', async () => {
+test('a kassabon prints on a USB printer as Star raster (and ESC/POS for an Epson): drawn without scripts or network, cut per ticket; no printer: a clear error', async () => {
     const page = await terminalPage();
     const lp = join(stateDir, 'lp0');
     assert.equal(await page.evaluate(() => window.WebKiosk.hasPrinter()), false);
@@ -462,6 +504,21 @@ test('a kassabon prints on a USB printer as Star raster: drawn without scripts o
     assert.equal(await page.evaluate(() => window.__wakes), 2);
     assert.equal((await fetch(`http://127.0.0.1:${WAKE}/print`)).status, 404, 'only /wake');
     assert.doesNotMatch(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /wake\b/i);
+
+    // An Epson (or another ESC/POS printer) on USB: the same bon as GS v 0, cut per ticket (GS V 66, partial)
+    usbPrinter('04b8', 'EPSON', 'TM-T20III');
+    await until(async () => (await status(page)).printer.model === 'EPSON TM-T20III');
+    assert.deepEqual(await printBon(page, { id: 'job-5', document: BON(base), width_mm: 80 }), { id: 'job-5', ok: true });
+    const pos = parseEscpos(readFileSync(lp));
+    assert.ok(pos.init, 'ESC @ first');
+    assert.equal(pos.widest, 72, '576 dots wide');
+    assert.ok(pos.rows / 8 > 30 && pos.rows / 8 < 90, `${pos.rows / 8} mm long`);
+    assert.equal(pos.cuts.length, 2);
+    assert.ok(pos.cuts[0] > 8 * 10 && pos.cuts[1] > pos.cuts[0] + 8 * 8, `cuts at ${pos.cuts}`);
+    assert.equal(pos.cutEnd, 'B', 'partial cut at the end');
+    // Just as much black as the Star bon of the same document (the same drawing)
+    assert.ok(Math.abs(pos.black - star.black) < star.black * 0.02, `black ${pos.black} vs ${star.black}`);
+    usbPrinter('0519', 'Star', 'TSP143IIIU');
     rmSync(lp);
     await page.close();
 });

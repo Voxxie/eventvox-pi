@@ -492,6 +492,7 @@ class Agent:
         self.wake_server = None   # de wekker (pas met een printer aangesloten)
         self.wake_port = None
         self.wake_at = 0
+        self.printer_seen = (None, 0, False)   # (adres, wanneer, bereikbaar): een netwerkprinter hoogstens elke 20 s nagaan
 
     def save(self):
         write_json('state.json', self.state)
@@ -867,10 +868,21 @@ class Agent:
 
     # --- bonprinter (printer.py) ---
 
+    def printer_there(self, fresh=False):
+        """Of de printer er is: USB-apparaat, of een netwerkprinter die een verbinding aanneemt (hoogstens elke 20 s nagegaan)"""
+        dev = printer.device_path(self.cfg)
+        if not printer.network(dev):
+            return os.path.exists(dev)
+        addr, at, ok = self.printer_seen
+        if fresh or addr != dev or time.monotonic() - at > 20:
+            ok = printer.reachable(dev)
+            self.printer_seen = (dev, time.monotonic(), ok)
+        return ok
+
     def printer_state(self):
         """Voor getStatus(): { connected, model?, error?, printed, last_printed_at? }; nooit wat er op de bon stond"""
         dev = printer.device_path(self.cfg)
-        out = {'connected': os.path.exists(dev), 'printed': int(self.state.get('printed', 0))}
+        out = {'connected': self.printer_there(), 'printed': int(self.state.get('printed', 0))}
         m = printer.model(dev, SYSFS) if out['connected'] else None
         if m:
             out['model'] = m
@@ -887,7 +899,7 @@ class Agent:
 
     def start_wake(self):
         """De wekker aanzetten zodra er een printer is (WAKE_PORT in de config, 0 = uit); blijft daarna aan"""
-        if self.wake_server or not os.path.exists(printer.device_path(self.cfg)):
+        if self.wake_server or not self.printer_there():
             return
         raw = os.environ.get('EVX_PI_WAKE_PORT') or self.cfg.get('WAKE_PORT') or str(WAKE_PORT_DEFAULT)
         port = int(raw) if raw.isdigit() and int(raw) < 65536 else WAKE_PORT_DEFAULT
@@ -962,19 +974,25 @@ class Agent:
             raise PrintProblem('Ongeldige bon')
         width = job.get('width_mm') if job.get('width_mm') in (58, 80) else 80
         dev = printer.device_path(self.cfg)
-        if not os.path.exists(dev):
-            raise PrintProblem('Geen printer aangesloten')
+        net = printer.network(dev)
+        if not self.printer_there(fresh=True):
+            raise PrintProblem('Netwerkprinter niet bereikbaar' if net else 'Geen printer aangesloten')
         problem = printer.status_error(dev)
         if problem:
             raise PrintProblem(problem)
         dots = printer.dots_for(width, self.cfg)
         bits, height, cuts = self.render(doc, width, dots)
+        make = printer.raster if printer.language(self.cfg, dev, SYSFS) == 'star' else printer.escpos
         try:
-            printer.write(dev, printer.raster(bits, dots // 8, height, cuts, printer.cut_mode(self.cfg)))
+            printer.write(dev, make(bits, dots // 8, height, cuts, printer.cut_mode(self.cfg)))
         except TimeoutError:
             raise PrintProblem('Printer reageert niet') from None
         except PermissionError:
             raise PrintProblem('Geen toegang tot de printer (herstart de Pi na het bijwerken)') from None
+        except OSError:
+            if net:
+                raise PrintProblem('Netwerkprinter niet bereikbaar') from None
+            raise
         return height
 
     def render(self, doc, width_mm, dots):

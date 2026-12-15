@@ -1,17 +1,25 @@
 """
-EventVOX-Pi: een bonprinter via USB (Star TSP100III, TSP143IIIU). De kassa's van de organisatie sturen hun kassabon naar
-EventVOX; de scanterminal haalt hem op en geeft hem met window.WebKiosk.print() aan de agent. De agent tekent de bon in
+EventVOX-Pi: een bonprinter via USB of het netwerk: Star (TSP100III/IV, TSP650II, TSP700II, TSP800II, mC-Print3: Star
+Graphic Mode) of ESC/POS (Epson TM-T20/TM-T88/TM-m30, Bixolon, Citizen, Xprinter, Rongta, ...: GS v 0). De kassa's van
+de organisatie sturen hun kassabon naar EventVOX; de scanterminal haalt hem op en geeft hem met window.WebKiosk.print() aan de agent. De agent tekent de bon in
 Chromium (render() in agent.py: zonder scripts en zonder netwerk) en dit bestand maakt er printeropdrachten van.
 
-De TSP100 kent geen tekst, alleen afbeeldingen: Star Graphic Mode (raster), regel voor regel 1 bit per punt, 203 dpi
-(8 punten per mm), 576 punten breed op papier van 80 mm (72 mm bedrukbaar). Tussen de tickets (.own in de bon, een
-eigen pagina per ticket) snijdt hij (ESC FF NUL met FF-modus snijden), aan het eind ook (EOT-modus).
+Welke taal: PRINTER_LANG (star of escpos) in de config, anders bij USB de fabrikant (Star: 0519, anders ESC/POS) en
+bij een netwerkprinter ESC/POS. Een netwerkprinter: PRINTER_DEVICE=192.168.1.60 (poort 9100, of 192.168.1.60:9100).
 
-Alleen de standaardbibliotheek van Python 3. Getest zonder printer (tests/agent.test.mjs: de bytes in een bestand);
-op een echte TSP100III nog na te kijken: de snijmodus (PRINTER_CUT) en de breedte op 58 mm (PRINTER_DOTS_58).
+De printer krijgt geen tekst, alleen afbeeldingen. Star Graphic Mode (raster), regel voor regel 1 bit per punt, 203 dpi
+(8 punten per mm), 576 punten breed op papier van 80 mm (72 mm bedrukbaar). Tussen de tickets (.own in de bon, een
+eigen pagina per ticket) snijdt hij (ESC FF NUL met FF-modus snijden), aan het eind ook (EOT-modus). ESC/POS: dezelfde
+regels als afbeelding (GS v 0) en snijden met GS V.
+
+Alleen de standaardbibliotheek van Python 3. Getest zonder printer (tests/agent.test.mjs: de bytes in een bestand;
+tests/printer.test.py: ESC/POS en een nagebootste netwerkprinter); op een echte printer nog na te kijken: de snijmodus
+(PRINTER_CUT) en de breedte op 58 mm (PRINTER_DOTS_58).
 """
 import fcntl
 import os
+import re
+import socket
 import struct
 import threading
 
@@ -24,8 +32,59 @@ MAX_DOTS_HIGH = 40000   # een bon van hoogstens 5 meter
 WRITE_TIMEOUT_S = 30
 
 
+NET_PORT = 9100           # raw printen (JetDirect), bij vrijwel elke netwerk-bonprinter
+NET_CONNECT_S = 3
+STAR_VENDOR = '0519'      # USB-fabrikantcode van Star Micronics
+LANGS = ('star', 'escpos')
+
+
 def device_path(cfg):
     return os.environ.get('EVX_PI_PRINTER') or cfg.get('PRINTER_DEVICE') or '/dev/usb/lp0'
+
+
+def network(dev):
+    """(host, poort) als de printer op het netwerk staat (PRINTER_DEVICE=host of host:poort of tcp://host:poort), anders None"""
+    if dev.startswith('/'):
+        return None
+    m = re.fullmatch(r'(?:tcp://)?([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?/?', dev.strip())
+    if not m:
+        return None
+    port = int(m.group(2) or NET_PORT)
+    return (m.group(1), port) if 0 < port < 65536 else None
+
+
+def reachable(dev, timeout=1.5):
+    """Of de printer er is: USB-apparaat bestaat, of de netwerkprinter neemt een verbinding aan"""
+    net = network(dev)
+    if not net:
+        return os.path.exists(dev)
+    try:
+        socket.create_connection(net, timeout=timeout).close()
+        return True
+    except OSError:
+        return False
+
+
+def vendor(dev, sysfs='/sys'):
+    """De USB-fabrikantcode (4 hex) van de printer achter /dev/usb/lpN, of None"""
+    base = os.path.join(sysfs, 'class', 'usbmisc', os.path.basename(dev), 'device')
+    try:
+        p = os.path.join(os.path.dirname(os.path.realpath(base)), 'idVendor')
+        with open(p, encoding='ascii', errors='replace') as fh:
+            v = fh.read().strip().lower()
+        return v if re.fullmatch(r'[0-9a-f]{4}', v) else None
+    except OSError:
+        return None
+
+
+def language(cfg, dev, sysfs='/sys'):
+    """'star' of 'escpos': PRINTER_LANG in de config, anders Star alleen als de USB-fabrikant Star is"""
+    chosen = (os.environ.get('EVX_PI_PRINTER_LANG') or cfg.get('PRINTER_LANG') or '').strip().lower()
+    if chosen in LANGS:
+        return chosen
+    if network(dev):
+        return 'escpos'
+    return 'star' if vendor(dev, sysfs) == STAR_VENDOR else 'escpos'
 
 
 def dots_for(width_mm, cfg):
@@ -44,7 +103,10 @@ def cut_mode(cfg):
 
 
 def model(dev, sysfs='/sys'):
-    """Fabrikant en model van de USB-printer achter /dev/usb/lpN (sysfs), of None"""
+    """Fabrikant en model van de USB-printer achter /dev/usb/lpN (sysfs), of None; een netwerkprinter: zijn adres"""
+    net = network(dev)
+    if net:
+        return ('Netwerkprinter ' + net[0] + ('' if net[1] == NET_PORT else f':{net[1]}'))[:60]
     name = os.path.basename(dev)
     base = os.path.join(sysfs, 'class', 'usbmisc', name, 'device')
     try:
@@ -63,6 +125,8 @@ def model(dev, sysfs='/sys'):
 
 def status_error(dev):
     """Wat de printer zelf meldt (usblp): 'Papier op', 'Printer staat offline', of None (goed, of niet te vragen)"""
+    if network(dev):
+        return None   # over het netwerk niet te vragen (alleen of hij een verbinding aanneemt)
     try:
         fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
     except OSError:
@@ -121,12 +185,70 @@ def raster(bits, width_bytes, height, cuts, cut):
     return bytes(out)
 
 
+def escpos(bits, width_bytes, height, cuts, cut):
+    """
+    ESC/POS: dezelfde regels als raster() als afbeelding (GS v 0) in stroken van hoogstens 128 regels; witte regels
+    als papier doorvoeren (ESC J). Snijden (GS V, eerst door tot het mes): cut '0' niet, '9' helemaal, anders
+    gedeeltelijk (zoals PRINTER_CUT bij Star).
+    """
+    out = bytearray(ESC + b'@')               # printer in de begintoestand
+    cuts = sorted({c for c in cuts if 0 < c < height})
+    blank = 0
+    rows = []
+
+    def flush_rows():
+        while rows:
+            part = rows[:128]
+            del rows[:128]
+            n = len(part)
+            out.extend(b'\x1dv0\x00' + bytes((width_bytes & 0xff, width_bytes >> 8, n & 0xff, n >> 8)))
+            for r in part:
+                out.extend(r)
+
+    def flush_blank():
+        nonlocal blank
+        while blank > 0:
+            n = min(blank, 255)
+            out.extend(ESC + b'J' + bytes((n,)))
+            blank -= n
+
+    def cut_here():
+        if cut == '0':
+            out.extend(ESC + b'd\x04')       # niet snijden: 4 regels door om af te scheuren
+        else:
+            out.extend(b'\x1dV' + (b'A' if cut == '9' else b'B') + b'\x00')   # 65 helemaal, 66 gedeeltelijk
+
+    for y in range(height):
+        if cuts and y == cuts[0]:
+            cuts.pop(0)
+            flush_rows()
+            blank = 0                         # wit vóór het snijden hoeft niet
+            cut_here()
+        row = bytes(bits[y * width_bytes:(y + 1) * width_bytes]).ljust(width_bytes, b'\x00')
+        if not row.strip(b'\x00'):
+            flush_rows()
+            blank += 1
+            continue
+        flush_blank()
+        rows.append(row)
+    flush_rows()
+    cut_here()
+    return bytes(out)
+
+
 def write(dev, data, timeout=WRITE_TIMEOUT_S):
-    """Naar de printer; een printer die niets aanneemt (vastgelopen) mag de agent niet ophouden"""
+    """Naar de printer (USB of netwerk); een printer die niets aanneemt (vastgelopen) mag de agent niet ophouden"""
     result = {}
+    net = network(dev)
 
     def go():
         try:
+            if net:
+                with socket.create_connection(net, timeout=NET_CONNECT_S) as s:
+                    s.settimeout(timeout)
+                    s.sendall(data)
+                result['ok'] = True
+                return
             with open(dev, 'wb', buffering=0) as f:
                 view = memoryview(data)
                 while view:
