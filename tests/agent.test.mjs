@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const AGENT = fileURLToPath(new URL('../pi/agent.py', import.meta.url));
 const PORT = 9300 + Math.floor(Math.random() * 500);
+// De wekker van de bonprinter (in het echt 8787)
+const WAKE = 20000 + Math.floor(Math.random() * 20000);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 8000) {
     const end = Date.now() + ms;
@@ -28,9 +30,11 @@ async function until(fn, ms = 8000) {
 }
 
 let browser, agent, stateDir, server, base, agentOut = '';
+const hits = [];
 before(async () => {
     // Een kleine "scanterminal" en een andere pagina op een eigen poort
     server = createServer((req, res) => {
+        hits.push(req.url);
         res.setHeader('content-type', 'text/html');
         res.end(req.url.startsWith('/scanterminal') ? '<!doctype html><title>terminal</title><p>scanterminal</p>' : '<!doctype html><p>iets anders</p>');
     });
@@ -48,6 +52,8 @@ before(async () => {
             // NFC: nummers uit een bestand in plaats van een lezer; onderhoud: een bestand in plaats van systemctl
             EVX_PI_NFC_FAKE: join(stateDir, 'nfc'), EVX_PI_SYSTEMCTL: fileURLToPath(new URL('./fake-systemctl', import.meta.url)), FAKE_SYSTEMCTL: join(stateDir, 'units'), NMCLI: fileURLToPath(new URL('./fake-nmcli', import.meta.url)), FAKE_NM: stateDir,
             EVX_PI_ROOT_FAIL: join(stateDir, 'root-fail'),
+            // De bonprinter: een bestand in plaats van /dev/usb/lp0 (er pas als de test hem "aansluit")
+            EVX_PI_PRINTER: join(stateDir, 'lp0'), EVX_PI_WAKE_PORT: String(WAKE),
             EVX_PI_RPI_CONNECT: fileURLToPath(new URL('./fake-rpi-connect', import.meta.url)), FAKE_RPIC: join(stateDir, 'rpic'),
             EVX_PI_PAGE_MATCH: '^http://127\\.0\\.0\\.1:\\d+/scanterminal' },
     });
@@ -271,6 +277,47 @@ test('the real scanterminal of EventVOX hands the Pi\'s state and a command over
     }
 });
 
+test('the real scanterminal with a printer_name fetches a bon, the Pi prints it and the answer goes back (FRONTEND)', { skip: !process.env.FRONTEND && 'FRONTEND niet gezet' }, async () => {
+    const { startFrontend } = await import(join(process.env.FRONTEND, 'tests/browser/harness.mjs'));
+    const frontend = await startFrontend();
+    const lp = join(stateDir, 'lp0');
+    writeFileSync(lp, '');
+    const JOB = 'dddddddd-9999-4999-8999-999999999999';
+    let fetched = 0;
+    const answers = [];
+    const context = await browser.newContext();
+    await context.addInitScript(() => { localStorage.setItem('eventvox.terminal.token', 'terminal-token'); });
+    await context.route(/^https:\/\/api\.eventvox\.nl\//, async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname === '/terminal/heartbeat') {
+            return route.fulfill({ json: { terminal_uuid: 'dddddddd-2222-4222-8222-222222222222', status: 'active', heartbeat_seconds: 60,
+                server_time: new Date().toISOString(), name: 'Pi bar', mode: 'kiosk', tenant_uuid: 'dddddddd-1111-4111-8111-111111111111',
+                tenant_name: 'Stichting Testdorp', checkpoint: null, checkpoint_changed_at: null, checkpoints: [], message: null, message_html: null,
+                printer_name: 'Bonprinter bar' } });
+        }
+        if (url.pathname === '/terminal/print' && route.request().method() === 'GET') {
+            fetched++;
+            return route.fulfill({ json: { jobs: fetched === 1 ? [{ job_uuid: JOB, document: BON(base), width_mm: 80 }] : [] } });
+        }
+        if (url.pathname === `/terminal/print/${JOB}`) {
+            answers.push(JSON.parse(route.request().postData()));
+            return route.fulfill({ json: { ok: true } });
+        }
+        return route.fulfill({ status: 404, json: { error: 'Not found' } });
+    });
+    const page = await context.newPage();
+    await page.goto(`${frontend.url}/scanterminal/?serial=abc`);
+    try {
+        await until(() => answers.length === 1, 20000);
+        assert.deepEqual(answers, [{ ok: true }]);
+        assert.equal(parseStar(readFileSync(lp)).cuts.length, 2);
+    } finally {
+        await context.close();
+        frontend.stop();
+        rmSync(lp);
+    }
+});
+
 test('Scherm opfrissen: colours over the whole page; a key stops it and does not reach the page', async () => {
     const page = await terminalPage();
     await page.evaluate(() => { window.__keys = []; document.addEventListener('keydown', (e) => window.__keys.push(e.key)); });
@@ -296,6 +343,126 @@ test('Raspberry Pi Connect from EventVOX: a sign-in link in the status until app
     assert.ok(!readFileSync(join(stateDir, 'log.txt'), 'utf8').includes('verify/'), 'the link is not in the log');
     await page.evaluate(() => window.WebKiosk.command(JSON.stringify({ id: 17, command: 'connect_signout' })));
     await until(async () => (await status(page)).connect?.signed_in === false);
+    await page.close();
+});
+
+// Star Graphic Mode (printer.py) terug naar regels: hoeveel regels, de breedste regel, waar gesneden wordt, zwarte punten
+function parseStar(buf) {
+    const ESC = 0x1b;
+    const out = { header: [], rows: 0, widest: 0, cuts: [], black: 0, end: false };
+    let i = 0;
+    const param = () => { const start = i; while (buf[i] !== 0) i++; const v = buf.subarray(start, i).toString(); i++; return v; };
+    while (i < buf.length) {
+        if (buf[i] === 0x62) {
+            const n = buf[i + 1] + buf[i + 2] * 256;
+            for (let k = 0; k < n; k++) for (let b = buf[i + 3 + k]; b; b &= b - 1) out.black++;
+            out.widest = Math.max(out.widest, n);
+            out.rows++;
+            i += 3 + n;
+        } else if (buf[i] === ESC && buf[i + 1] === 0x0c && buf[i + 2] === 0) {
+            out.cuts.push(out.rows);
+            i += 3;
+        } else if (buf[i] === ESC && buf[i + 1] === 0x2a && buf[i + 2] === 0x72) {
+            const cmd = String.fromCharCode(buf[i + 3]);
+            i += 4;
+            if (cmd === 'Y') out.rows += Number(param());
+            else if (cmd === 'B') out.end = true;
+            else if ('PEF'.includes(cmd)) out.header.push(cmd + param());
+            else out.header.push(cmd);
+        } else {
+            throw new Error(`onbekende byte ${buf[i]} op ${i}`);
+        }
+    }
+    return out;
+}
+
+const BON = (base) => `<!doctype html><html><head><style>
+    @page { size: 80mm auto; margin: 0; } body { margin: 0; padding: 3mm; width: 80mm; font: 12px sans-serif; }
+    .own { break-before: page; } .box { height: 8mm; background: #000; }
+    @media screen { body { background: #000; } .toolbar { display: block; height: 50mm; background: #000; } }
+    @media print { .toolbar { display: none; } }
+</style></head><body><div class="toolbar"></div><h1>Stichting Testdorp</h1><p>Kassabon</p>
+    <div class="own"><div class="box"></div><p>Ticket 1 van 2</p></div><div class="own"><div class="box"></div><p>Ticket 2 van 2</p></div>
+    <img src="${base}/track-img"><script>fetch('${base}/track-script'); document.body.innerHTML += '<div style="height:500mm"></div>';</script>
+</body></html>`;
+
+async function printBon(page, job) {
+    return page.evaluate((j) => new Promise((resolve) => {
+        window.addEventListener('webkiosk-print', (e) => { if (e.detail.id === j.id) resolve(e.detail); });
+        window.WebKiosk.print(JSON.stringify(j));
+    }), job);
+}
+
+test('a kassabon prints on a USB printer as Star raster: drawn without scripts or network, cut per ticket; no printer: a clear error', async () => {
+    const page = await terminalPage();
+    const lp = join(stateDir, 'lp0');
+    assert.equal(await page.evaluate(() => window.WebKiosk.hasPrinter()), false);
+    const before = (await status(page)).printer;
+    assert.equal(before.connected, false);
+    const printedBefore = before.printed;
+    // Not connected: the kassa hears why
+    assert.deepEqual(await printBon(page, { id: 'job-1', document: BON(base), width_mm: 80 }), { id: 'job-1', ok: false, error: 'Geen printer aangesloten' });
+    assert.equal((await status(page)).printer.error, 'Geen printer aangesloten');
+
+    writeFileSync(lp, '');
+    await until(async () => page.evaluate(() => window.WebKiosk.hasPrinter()));
+    hits.length = 0;
+    const started = Date.now();
+    assert.deepEqual(await printBon(page, { id: 'job-2', document: BON(base), width_mm: 80 }), { id: 'job-2', ok: true });
+    const took = Date.now() - started;
+    const star = parseStar(readFileSync(lp));
+    assert.deepEqual(star.header, ['R', 'A', 'P0', 'F13', 'E13']);
+    assert.ok(star.end, 'raster off at the end (cut)');
+    assert.ok(star.widest <= 72 && star.widest > 60, `576 dots wide: widest line ${star.widest} bytes`);
+    // Print view: no screen styles (black background, toolbar), the script did not run (no 500 mm block)
+    const mm = star.rows / 8;
+    assert.ok(mm > 30 && mm < 90, `${mm} mm long`);
+    assert.ok(star.black < star.rows * 576 * 0.45, `mostly white: the screen style (black) was not used: ${star.black} of ${star.rows * 576}`);
+    // Cut before each ticket (two .own), the second after the first
+    assert.equal(star.cuts.length, 2);
+    assert.ok(star.cuts[0] > 8 * 10 && star.cuts[1] > star.cuts[0] + 8 * 8, `cuts at ${star.cuts}`);
+    assert.deepEqual(hits.filter((h) => h.startsWith('/track')), [], 'nothing fetched from the network');
+    const s = (await status(page)).printer;
+    assert.equal(s.connected, true);
+    assert.equal(s.printed, printedBefore + 1);
+    assert.equal(s.error, undefined);
+    assert.match(s.last_printed_at, /^\d{4}-\d\d-\d\dT/);
+    // 58 mm: narrower
+    assert.deepEqual(await printBon(page, { id: 'job-3', document: BON(base), width_mm: 58 }), { id: 'job-3', ok: true });
+    assert.ok(parseStar(readFileSync(lp)).widest <= 48);
+    // Nonsense: no answer for an id that is not one, a clear error for an empty bon
+    assert.deepEqual(await printBon(page, { id: 'job-4', document: ' ', width_mm: 80 }), { id: 'job-4', ok: false, error: 'Ongeldige bon' });
+    // The scanterminal's page stays the only page tab (the print tabs are closed)
+    await wait(300);
+    const tabs = JSON.parse(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).text()).filter((t) => t.type === 'page');
+    assert.ok(!tabs.some((t) => t.url === 'about:blank'), 'a print tab was left open');
+    // Nothing of the bon in the log
+    assert.doesNotMatch(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Testdorp|Ticket/);
+    console.log(`bon getekend en omgezet in ${took} ms`);
+
+    // The wekker: with a printer the kassa can wake the Pi on the local network; the scanterminal hears it at once
+    await until(async () => (await status(page)).printer.wake_port === WAKE || (await fetch(`http://127.0.0.1:${WAKE}/wake`, { method: 'OPTIONS' }).then(() => true, () => false)));
+    const ps = (await status(page)).printer;
+    if (ps.wake_ip) {
+        assert.equal(ps.wake_port, WAKE);
+        assert.match(ps.wake_ip, /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/);
+    }
+    await page.evaluate(() => { window.__wakes = 0; window.addEventListener('webkiosk-print-wake', () => { window.__wakes++; }); });
+    const pre = await fetch(`http://127.0.0.1:${WAKE}/wake`, { method: 'OPTIONS' });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get('access-control-allow-private-network'), 'true');
+    assert.equal(pre.headers.get('access-control-allow-origin'), '*');
+    assert.equal(await page.evaluate(() => window.__wakes), 0, 'a preflight does not wake');
+    assert.equal((await fetch(`http://127.0.0.1:${WAKE}/wake`, { method: 'POST' })).status, 204);
+    await until(async () => (await page.evaluate(() => window.__wakes)) === 1);
+    // At most a few times per second: a burst wakes once
+    await wait(400);
+    await Promise.all([1, 2, 3, 4, 5].map(() => fetch(`http://127.0.0.1:${WAKE}/wake`)));
+    await wait(300);
+    assert.equal(await page.evaluate(() => window.__wakes), 2);
+    assert.equal((await fetch(`http://127.0.0.1:${WAKE}/print`)).status, 404, 'only /wake');
+    assert.doesNotMatch(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /wake\b/i);
+    rmSync(lp);
     await page.close();
 });
 

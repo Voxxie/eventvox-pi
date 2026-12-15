@@ -30,6 +30,16 @@
         state = s;
         wifiEvent();
     };
+    // Het antwoord van de agent op print(): { id, ok, error? } als event webkiosk-print (en onWebKioskPrint)
+    window.__evxPiPrinted = function (r) {
+        try { window.dispatchEvent(new CustomEvent('webkiosk-print', { detail: r })); } catch (e) { /* oud */ }
+        if (typeof window.onWebKioskPrint === 'function') try { window.onWebKioskPrint(r); } catch (e) { /* pagina */ }
+    };
+    // Een kassa wekte de Pi (http://<ip>:8787/wake): de scanterminal haalt meteen de bonnen op (event webkiosk-print-wake)
+    window.__evxPiWake = function () {
+        try { window.dispatchEvent(new CustomEvent('webkiosk-print-wake')); } catch (e) { /* oud */ }
+        if (typeof window.onWebKioskPrintWake === 'function') try { window.onWebKioskPrintWake(); } catch (e) { /* pagina */ }
+    };
     window.WebKiosk = {
         nfcAvailable: function () { return false; },
         nfcEnabled: function () { return false; },
@@ -66,6 +76,10 @@
         setWifiProfiles: function (json) { send({ type: 'wifi', value: String(json) }); },
         /** SSH-sleutels van de beheerders uit EventVOX: { version, keys }; de agent zet ze in authorized_keys */
         setSshKeys: function (json) { send({ type: 'ssh', value: String(json) }); },
+        /** Of er een bonprinter via USB aan zit (die de agent ziet) */
+        hasPrinter: function () { return !!(state.status && state.status.printer && state.status.printer.connected); },
+        /** Een kassabon { id, document (HTML), width_mm 58|80 } printen; het antwoord komt als event webkiosk-print */
+        print: function (json) { send({ type: 'print', value: String(json) }); },
     };
     wifiEvent();
     send({ type: 'hello' });

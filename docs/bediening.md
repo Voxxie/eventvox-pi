@@ -29,6 +29,28 @@ Een USB-NFC-lezer werkt op twee manieren:
 
 De scanterminal herkent een polsbandje ook als het nummer decimaal of in omgekeerde volgorde binnenkomt.
 
+## Bonprinter
+
+Een Pi kan ook de **bonprinter** zijn voor alle kassa's van de organisatie: sluit een **Star TSP100III** (TSP143IIIU)
+via USB aan. In EventVOX geef je de terminal bij *Wijzigen* een naam bij **Bonprinter** (bijvoorbeeld *Bonprinter bar*);
+op elke kassa kies je die printer bij *Kassa-instellingen* → *Bonprinter*. Een kassabon gaat dan via EventVOX naar de Pi,
+zonder printvenster, en meerdere kassa's printen op dezelfde printer.
+
+- De scanterminal haalt elke 3 seconden de bonnen op; de Pi tekent elke bon (zoals de kassa hem zou printen) en stuurt
+  hem als afbeelding naar de printer. Tussen de tickets snijdt hij (*Elk ticket op een eigen bon*).
+- **Meteen printen**: staat de kassa op hetzelfde netwerk als de Pi, dan *wekt* de kassa de Pi direct na het versturen
+  (poort 8787 op de Pi, alleen een seintje: de bon zelf gaat altijd via EventVOX). Dan begint de bon meteen in plaats
+  van binnen 3 seconden. Chrome en Edge vragen daar de eerste keer toestemming voor (*apparaten op je lokale netwerk
+  vinden*): kies **Toestaan**. Safari, Firefox of een gastnetwerk dat toestellen van elkaar scheidt: dan print hij
+  gewoon binnen 3 seconden. Het adres van de Pi hoeft niet vast te staan; de Pi meldt het zelf aan EventVOX.
+- Op de terminalpagina in EventVOX staat de printer: het model, hoeveel bonnen hij printte en de laatste fout (zoals
+  *Papier op* of *Geen printer aangesloten*). De kassa meldt een bon die niet geprint is.
+- Een bon die niet binnen 10 minuten is opgehaald (Pi uit, geen netwerk) wordt nooit meer geprint: de kassa ziet dat.
+- Papier van 80 mm (576 punten breed) of 58 mm.
+
+De printer moet op Linux als `/dev/usb/lp0` verschijnen (USB *Printer Class*). Zie je hem niet in EventVOX als
+aangesloten, kijk dan bij [problemen](problemen.md).
+
 ## Onderhoud
 
 Zolang de Pi bijwerkt (*EventVOX-Pi bijwerken*, *Alles bijwerken*, of 's nachts) en vlak voor *Pi herstarten*, staat er **Onderhoud** op het scherm.

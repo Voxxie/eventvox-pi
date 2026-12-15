@@ -21,6 +21,14 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    wifi-netwerken uit EventVOX; `ssh_version`/`ssh_result` en `setSshKeys(json)` de SSH-sleutels van de beheerders. Opdrachten: `reload`, `restart` (browser), `reboot`, `update` (alles: EventVOX-Pi en apt, herstart bij iets nieuws), `update_app` (alleen EventVOX-Pi: agent en browser opnieuw, geen herstart), `locate`, `refresh_screen` (Scherm opfrissen, `pi/refresh.js`), `connect_signin`, `connect_signout`.
    `connect { installed, signed_in, verify_url?, verify_until? }`: Raspberry Pi Connect; de koppellink alleen zolang hij
    op goedkeuring wacht en nooit in het logboek.
+   Bonprinter (`pi/printer.py`): `print(json { id, document, width_mm })` print een kassabon via USB (Star TSP100III,
+   `/dev/usb/lp0`, Star Graphic Mode), het antwoord als event `webkiosk-print { id, ok, error? }`; `hasPrinter()`;
+   `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port? }` (backend
+   `KioskDevices::kioskStatus`). Wekker: met een printer luistert de agent op het LAN (poort 8787, `WAKE_PORT`, 0 = uit)
+   naar `/wake`; dat roept alleen `window.__evxPiWake` aan (event `webkiosk-print-wake`, de scanterminal haalt meteen
+   op), hoogstens elke 0,3 s, nooit een bon of gegevens; `wake_ip` alleen een RFC 1918-adres. De enige poort op het LAN.
+   De bon wordt getekend in een eigen tabblad op de achtergrond: scripts uit, netwerk dicht (`Network.setBlockedURLs`),
+   nooit in de scanterminal zelf; niets van de bon in het logboek.
 6. Root alleen via `pi/eventvox-pi-root` (`reboot`, `update`, `update-app`, `wifi`, `ssh`). Nachtelijk bijwerken (`auto_update`) staat standaard uit. `ssh` (`pi/ssh.py`): alleen publieke sleutels
    zonder opties, in een eigen blok van authorized_keys; sleutels daarbuiten nooit aanraken. `wifi` leest de netwerken uit EventVOX van stdin
    (`pi/wifi.py`: strenge controle, nmcli zonder shell, alleen eigen `evx-`-verbindingen); nooit wachtwoorden in een
@@ -34,6 +42,7 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
 | `install.sh` | Installeren (root); los gedownload haalt hij eerst het pakket van de nieuwste release |
 | `pi/agent.py` | De agent: Chrome DevTools Protocol (eigen kleine websocket, standaardbibliotheek van Python 3); leest ook NFC-lezers zonder toetsenbord-modus (PC/SC, pyscard) en typt het nummer als toetsaanslagen + Enter (de scanterminal leest `keydown`) |
 | `pi/bridge.js` / `pi/locate.js` / `pi/maintenance.js` / `pi/refresh.js` | `window.WebKiosk` in de scanterminal / Zoek mij / Onderhoud op het scherm (tijdens bijwerken en voor herstarten) / Scherm opfrissen |
+| `pi/printer.py` | Bonprinter: Star Graphic Mode (raster, snijden tussen de tickets), printerstatus (usblp), schrijven met een time-out; de agent tekent de bon (`render()`) |
 | `pi/kiosk.sh` | Chromium-lus (labwc autostart) |
 | `pi/splash.py` / `pi/logo.tga` | Het logo bij opstarten en afsluiten, rechtstreeks op de framebuffer (`eventvox-pi-splash.service`), met een voortgangsbalk naar de vorige opstartduur (`--progress`, eigen dienst die niets ophoudt). Nooit via de initramfs, `config.txt` of `cmdline.txt` (0.0.6 tot 0.0.9 startten daardoor niet) |
 | `pi/update.sh` | Bijwerken: pakket (SHA-256) en apt; herstart alleen als er iets nieuws was |

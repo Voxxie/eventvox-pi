@@ -6,18 +6,22 @@ kiosk-app EventVOX-Webkiosk op een Zebra.
 Chromium draait met een debugpoort op 127.0.0.1 (kiosk.sh). De agent verbindt daarmee (Chrome DevTools Protocol, een
 websocket) en zet in de scanterminal `window.WebKiosk` (bridge.js). De scanterminal geeft daarmee bij elke heartbeat de
 staat van de Pi mee (`kiosk_status`: versie, wifi, temperatuur, onderspanning, ...) en geeft opdrachten en instellingen
-uit EventVOX door (herladen, browser herstarten, Pi herstarten, bijwerken, Zoek mij).
+uit EventVOX door (herladen, browser herstarten, Pi herstarten, bijwerken, Zoek mij). Met een bonprinter via USB
+print hij de kassabonnen die de scanterminal ophaalt (print_job, printer.py).
 
 Alleen de standaardbibliotheek van Python 3, geen extra pakketten. Draait als de kiosk-gebruiker (systemd --user);
 herstarten en bijwerken gaan via sudo naar /usr/local/sbin/eventvox-pi-root (alleen die twee opdrachten).
 
 Omgeving (voor tests): EVX_PI_CDP (standaard http://127.0.0.1:9222), EVX_PI_STATE (map met de staat, standaard
 /var/lib/eventvox-pi), EVX_PI_HOME (de map met bridge.js, standaard de map van dit script), EVX_PI_DRYRUN=1 (herstarten
-en bijwerken alleen in het logboek), EVX_PI_TICK (seconden tussen twee rondes, standaard 5).
+en bijwerken alleen in het logboek), EVX_PI_TICK (seconden tussen twee rondes, standaard 5), EVX_PI_PRINTER (de printer,
+standaard /dev/usb/lp0; in de tests een bestand), EVX_PI_WAKE_PORT (de poort van de wekker, standaard 8787; 0 = uit).
 """
 import base64
 import collections
 import datetime
+import http.server
+import ipaddress
 import json
 import os
 import re
@@ -29,6 +33,8 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+
+import printer
 
 HOME = os.environ.get('EVX_PI_HOME') or os.path.dirname(os.path.abspath(__file__))
 STATE_DIR = os.environ.get('EVX_PI_STATE', '/var/lib/eventvox-pi')
@@ -58,7 +64,39 @@ DEFAULT_PAGE_MATCH = r'^https://([a-z0-9-]+\.)*eventvox\.nl/scanterminal'
 # Instellingen uit EventVOX die een Pi gebruikt; de rest (NFC, trillen, volume, ...) hoort bij de Zebra
 SETTINGS = {'update_channel': ('stable', 'beta'), 'auto_update': bool, 'nightly_reload': bool, 'nightly_hour': (0, 23)}
 # Nachtelijk bijwerken staat standaard uit (sinds 0.0.14): bijwerken als iemand het in EventVOX vraagt, of aanzetten
+# Met een bonprinter: de kassa wekt de Pi via het lokale netwerk (http://<ip>:8787/wake) na het versturen van een bon,
+# zodat de scanterminal hem meteen ophaalt in plaats van bij de volgende ronde (3 s). Alleen een seintje: de bon zelf
+# komt altijd via EventVOX, dus wie de wekker aanroept kan niets printen of lezen. Hoogstens een paar keer per seconde.
+WAKE_PORT_DEFAULT = 8787
+WAKE_MIN_S = 0.3
+LAN_NETS = [ipaddress.IPv4Network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]   # RFC 1918
 DEFAULTS = {'update_channel': 'stable', 'auto_update': False, 'nightly_reload': True, 'nightly_hour': 4}
+
+
+class PrintProblem(Exception):
+    """Een bon die niet geprint is, met een tekst voor de kassa (Papier op, Geen printer aangesloten, ...)"""
+
+
+# De schermafbeelding van een bon (PNG, base64) naar 1 bit per punt: zwart is donkerder dan de helft, w punten breed
+# (rechts afgesneden of wit aangevuld), h regels; als base64
+TO_BITS = '''(async function (png, w, h) {
+  var img = new Image();
+  img.src = 'data:image/png;base64,' + png;
+  await img.decode();
+  var c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  var g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  g.drawImage(img, 0, 0);
+  var d = g.getImageData(0, 0, w, h).data, bpr = w >> 3, out = new Uint8Array(bpr * h);
+  for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+    var i = (y * w + x) * 4;
+    if (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114 < 128000) out[y * bpr + (x >> 3)] |= 0x80 >> (x & 7);
+  }
+  var s = '';
+  for (var k = 0; k < out.length; k += 8192) s += String.fromCharCode.apply(null, out.subarray(k, k + 8192));
+  return btoa(s);
+})'''
 
 
 # ---------- opslag ----------
@@ -346,6 +384,54 @@ def uplink():
     return 'ethernet' if dev.startswith(('eth', 'en')) else 'wifi' if dev.startswith('wl') else None
 
 
+def lan_ip():
+    """Het IPv4-adres van de Pi op het lokale netwerk (van de standaardroute), alleen een privé-adres; anders None"""
+    m = re.search(r'\bsrc (\d+\.\d+\.\d+\.\d+)', run(['ip', 'route', 'get', '1.1.1.1']))
+    if not m:
+        return None
+    try:
+        ip = ipaddress.IPv4Address(m.group(1))
+    except ValueError:
+        return None
+    return str(ip) if any(ip in n for n in LAN_NETS) else None
+
+
+class WakeHandler(http.server.BaseHTTPRequestHandler):
+    """De wekker: alleen /wake (GET, POST, OPTIONS), antwoord 204 zonder inhoud. Ook de headers die Chrome vraagt
+    voor een aanroep van een https-pagina naar het lokale netwerk (Private/Local Network Access)."""
+    agent = None
+    server_version = 'EventVOX-Pi'
+    sys_version = ''
+
+    def _answer(self, wake):
+        if urllib.parse.urlsplit(self.path).path != '/wake':
+            self.send_response(404)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        if wake:
+            self.agent.wake()
+        self.send_response(204)
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST')
+        self.send_header('Access-Control-Allow-Private-Network', 'true')
+        self.send_header('Access-Control-Max-Age', '600')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+
+    def do_GET(self):
+        self._answer(True)
+
+    def do_POST(self):
+        self._answer(True)
+
+    def do_OPTIONS(self):
+        self._answer(False)
+
+    def log_message(self, *args):
+        pass   # niets in het logboek per aanroep
+
+
 def pi_health():
     """{ model, temperature_c, undervoltage, undervoltage_seen, throttled, disk_free_mb, disk_total_mb }, alleen wat bekend is"""
     out = {}
@@ -401,6 +487,11 @@ class Agent:
         self.rpic_at = 0
         self.rpic_pending = None  # { verify_url, until } zolang een koppellink op goedkeuring wacht
         self.rpic_busy = False
+        self.print_lock = threading.Lock()
+        self.print_error = None   # de laatste fout van de printer (None na een gelukte bon)
+        self.wake_server = None   # de wekker (pas met een printer aangesloten)
+        self.wake_port = None
+        self.wake_at = 0
 
     def save(self):
         write_json('state.json', self.state)
@@ -452,6 +543,7 @@ class Agent:
             if self.rpic_pending:
                 c.update(self.rpic_pending)
             s['connect'] = c
+        s['printer'] = self.printer_state()
         if update.get('checked_at'):
             s['update'] = {'checked_at': update['checked_at'], 'result': str(update.get('result', ''))[:160]}
         return s
@@ -494,6 +586,8 @@ class Agent:
                 self.wifi(msg.get('value', ''))
             elif kind == 'ssh':
                 self.ssh(msg.get('value', ''))
+            elif kind == 'print':
+                self.print_job(msg.get('value', ''))
             elif kind == 'diagnostics':
                 self.log.add('Diagnose gevraagd door EventVOX')
                 self.diag = self.log.text() + '\n' + self.diag_extra()
@@ -771,6 +865,189 @@ class Agent:
             except (ConnectionError, RuntimeError):
                 pass
 
+    # --- bonprinter (printer.py) ---
+
+    def printer_state(self):
+        """Voor getStatus(): { connected, model?, error?, printed, last_printed_at? }; nooit wat er op de bon stond"""
+        dev = printer.device_path(self.cfg)
+        out = {'connected': os.path.exists(dev), 'printed': int(self.state.get('printed', 0))}
+        m = printer.model(dev, SYSFS) if out['connected'] else None
+        if m:
+            out['model'] = m
+        if self.print_error:
+            out['error'] = self.print_error[:200]
+        if self.state.get('printed_at'):
+            out['last_printed_at'] = iso(self.state['printed_at'])
+        # Waar de kassa de Pi kan wekken (alleen met de printer aangesloten en de wekker aan)
+        ip = lan_ip() if out['connected'] and self.wake_server else None
+        if ip:
+            out['wake_ip'] = ip
+            out['wake_port'] = self.wake_port
+        return out
+
+    def start_wake(self):
+        """De wekker aanzetten zodra er een printer is (WAKE_PORT in de config, 0 = uit); blijft daarna aan"""
+        if self.wake_server or not os.path.exists(printer.device_path(self.cfg)):
+            return
+        raw = os.environ.get('EVX_PI_WAKE_PORT') or self.cfg.get('WAKE_PORT') or str(WAKE_PORT_DEFAULT)
+        port = int(raw) if raw.isdigit() and int(raw) < 65536 else WAKE_PORT_DEFAULT
+        if port == 0:
+            return
+        WakeHandler.agent = self
+        try:
+            server = http.server.ThreadingHTTPServer(('0.0.0.0', port), WakeHandler)
+        except OSError as e:
+            if self.wake_port != -1:
+                self.log.add(f'Bonprinter: wekker op poort {port} niet gestart ({type(e).__name__})')
+            self.wake_port = -1
+            return
+        server.daemon_threads = True
+        self.wake_server, self.wake_port = server, port
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.log.add(f'Bonprinter: de kassa kan de Pi wekken op poort {port}')
+        self.push(True)
+
+    def wake(self):
+        """Een seintje van een kassa: de scanterminal haalt meteen de bonnen op (hoogstens elke WAKE_MIN_S)"""
+        now = time.monotonic()
+        if now - self.wake_at < WAKE_MIN_S:
+            return
+        self.wake_at = now
+        page = self.page
+        if page and page.alive:
+            try:
+                page.call('Runtime.evaluate', {'expression': 'window.__evxPiWake && window.__evxPiWake()'}, timeout=3)
+            except (ConnectionError, RuntimeError, OSError):
+                pass
+
+    def print_job(self, raw):
+        """Een bon uit WebKiosk.print({ id, document, width_mm }): tekenen, printen en het antwoord aan de pagina"""
+        try:
+            job = json.loads(raw)
+            jid = job['id']
+        except (ValueError, KeyError, TypeError):
+            return
+        if not isinstance(jid, str) or not re.fullmatch(r'[0-9A-Za-z-]{1,64}', jid):
+            return
+        with self.print_lock:   # één bon tegelijk
+            try:
+                height = self.print_now(job)
+                ok, error = True, None
+                self.state['printed'] = int(self.state.get('printed', 0)) + 1
+                self.state['printed_at'] = int(time.time())
+                self.save()
+                self.log.add(f'Bon geprint ({height // 8} mm)')
+            except PrintProblem as e:
+                ok, error = False, str(e)[:200]
+            except (OSError, ConnectionError, RuntimeError, ValueError, KeyError, TypeError) as e:
+                ok, error = False, 'Printen mislukt (' + type(e).__name__ + ')'
+                # Wat er misging in Chromium (de naam van de opdracht), nooit wat er op de bon stond
+                self.log.add('Printen: ' + str(e)[:160])
+            if error:
+                self.log.add('Bon niet geprint: ' + error)
+            self.print_error = error
+        self.push(True)
+        page = self.page
+        if page and page.alive:
+            answer = json.dumps({'id': jid, 'ok': ok, **({'error': error} if error else {})})
+            try:
+                page.call('Runtime.evaluate', {'expression': f'window.__evxPiPrinted && window.__evxPiPrinted({answer})'})
+            except (ConnectionError, RuntimeError):
+                pass
+
+    def print_now(self, job):
+        """Tekenen en naar de printer; geeft de hoogte in punten. Wat de kassa moet weten: PrintProblem met een tekst."""
+        doc = job.get('document')
+        if not isinstance(doc, str) or not doc.strip() or len(doc) > 2 * 1024 * 1024:
+            raise PrintProblem('Ongeldige bon')
+        width = job.get('width_mm') if job.get('width_mm') in (58, 80) else 80
+        dev = printer.device_path(self.cfg)
+        if not os.path.exists(dev):
+            raise PrintProblem('Geen printer aangesloten')
+        problem = printer.status_error(dev)
+        if problem:
+            raise PrintProblem(problem)
+        dots = printer.dots_for(width, self.cfg)
+        bits, height, cuts = self.render(doc, width, dots)
+        try:
+            printer.write(dev, printer.raster(bits, dots // 8, height, cuts, printer.cut_mode(self.cfg)))
+        except TimeoutError:
+            raise PrintProblem('Printer reageert niet') from None
+        except PermissionError:
+            raise PrintProblem('Geen toegang tot de printer (herstart de Pi na het bijwerken)') from None
+        return height
+
+    def render(self, doc, width_mm, dots):
+        """
+        De bon tekenen in een tabblad op de achtergrond van Chromium: scripts uit, netwerk dicht, printweergave (@media
+        print), zo breed als het papier (dots punten). Geeft (bits, hoogte, snijregels): 1 bit per punt, regel na regel.
+        """
+        version = json.loads(urllib.request.urlopen(CDP + '/json/version', timeout=5).read())
+        browser_ws = version['webSocketDebuggerUrl']
+        page_ws = re.sub(r'/devtools/browser/.*$', '/devtools/page/', browser_ws)
+        b = Session(browser_ws)
+        targets = []
+        try:
+            def tab(block):
+                tid = b.call('Target.createTarget', {'url': 'about:blank', 'background': True})['targetId']
+                targets.append(tid)
+                t = Session(page_ws + tid)
+                if block:
+                    t.call('Network.enable')
+                    t.call('Network.setBlockedURLs', {'urls': ['*']})   # niets van buiten (geen volg-pixels, geen lettertypes)
+                return t
+            css_w = width_mm * 96 / 25.4
+            scale = dots / css_w
+            p = tab(True)
+            try:
+                p.call('Page.enable')
+                p.call('Emulation.setScriptExecutionDisabled', {'value': True})
+                p.call('Emulation.setEmulatedMedia', {'media': 'print'})
+                p.call('Emulation.setScrollbarsHidden', {'hidden': True})
+                p.call('Emulation.setDefaultBackgroundColorOverride', {'color': {'r': 255, 'g': 255, 'b': 255, 'a': 1}})
+                # Laag venster: de hoogte is dan die van de bon zelf (niet aangevuld tot het venster)
+                p.call('Emulation.setDeviceMetricsOverride', {'width': int(css_w), 'height': 50, 'deviceScaleFactor': scale, 'mobile': False})
+                frame = p.call('Page.getFrameTree')['frameTree']['frame']['id']
+                p.call('Page.setDocumentContent', {'frameId': frame, 'html': doc})
+                time.sleep(0.3)   # opmaak
+                root = p.call('DOM.getDocument', {'depth': 0})['root']['nodeId']
+                html_node = p.call('DOM.querySelector', {'nodeId': root, 'selector': 'html'})['nodeId']
+                h_css = p.call('DOM.getBoxModel', {'nodeId': html_node})['model']['height']
+                height = int(h_css * scale + 0.5)
+                if height > printer.MAX_DOTS_HIGH:
+                    raise PrintProblem('Bon te lang')
+                if height < 8:
+                    raise PrintProblem('Lege bon')
+                cuts = []
+                for node in p.call('DOM.querySelectorAll', {'nodeId': root, 'selector': '.own'})['nodeIds']:
+                    try:
+                        cuts.append(int(p.call('DOM.getBoxModel', {'nodeId': node})['model']['border'][1] * scale + 0.5))
+                    except RuntimeError:
+                        pass   # niet zichtbaar
+                shot = p.call('Page.captureScreenshot', {'format': 'png', 'captureBeyondViewport': True, 'fromSurface': True,
+                                                         'clip': {'x': 0, 'y': 0, 'width': css_w, 'height': h_css, 'scale': 1}}, timeout=60)['data']
+            finally:
+                p.close()
+            # Naar 1 bit per punt in een tweede, leeg tabblad: daar mogen scripts (de bon zelf komt er niet in) en het
+            # plaatje als data:-adres (dat blokkeert setBlockedURLs ook); alleen dit eigen script draait er
+            c = tab(False)
+            try:
+                res = c.call('Runtime.evaluate', {'expression': TO_BITS + f'({json.dumps(shot)}, {dots}, {height})',
+                                                  'awaitPromise': True, 'returnByValue': True}, timeout=60)
+            finally:
+                c.close()
+            if 'exceptionDetails' in res:
+                raise RuntimeError('omzetten mislukt: ' + str((res['exceptionDetails'].get('exception') or {}).get('description') or res['exceptionDetails'].get('text'))[:120])
+            bits = base64.b64decode(res['result']['value'])
+            return bits, height, cuts
+        finally:
+            for tid in targets:
+                try:
+                    b.call('Target.closeTarget', {'targetId': tid})
+                except (ConnectionError, RuntimeError):
+                    pass
+            b.close()
+
     # --- verbinding met Chromium ---
 
     def connect(self):
@@ -974,6 +1251,7 @@ class Agent:
         while True:
             try:
                 self.connect()
+                self.start_wake()
                 self.push()
                 self.check_maintenance()
                 self.check_clock()

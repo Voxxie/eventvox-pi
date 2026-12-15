@@ -7,6 +7,7 @@
 - Een scherm via HDMI (het geluid van de scanterminal gaat via HDMI) en een USB-scanner
 - Optioneel een USB-NFC-lezer voor polsbandjes (zie [bediening](bediening.md#nfc-lezer))
 - Netwerk: een kabel of wifi
+- Optioneel een bonprinter via USB (Star TSP100III), zodat de kassa's erop printen (zie [bediening](bediening.md#bonprinter))
 
 ## Twee manieren
 
