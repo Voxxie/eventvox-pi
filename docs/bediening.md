@@ -31,8 +31,8 @@ De scanterminal herkent een polsbandje ook als het nummer decimaal of in omgekee
 
 ## Bonprinter
 
-Een Pi kan ook de **bonprinter** zijn voor alle kassa's van de organisatie: sluit een **Star TSP100III** (TSP143IIIU)
-via USB aan. In EventVOX geef je de terminal bij *Wijzigen* een naam bij **Bonprinter** (bijvoorbeeld *Bonprinter bar*);
+Een Pi kan ook de **bonprinter** zijn voor alle kassa's van de organisatie: sluit een bonprinter via USB aan, of laat
+de Pi printen naar een bonprinter op het netwerk (zie hieronder). In EventVOX geef je de terminal bij *Wijzigen* een naam bij **Bonprinter** (bijvoorbeeld *Bonprinter bar*);
 op elke kassa kies je die printer bij *Kassa-instellingen* → *Bonprinter*. Een kassabon gaat dan via EventVOX naar de Pi,
 zonder printvenster, en meerdere kassa's printen op dezelfde printer.
 
@@ -48,8 +48,29 @@ zonder printvenster, en meerdere kassa's printen op dezelfde printer.
 - Een bon die niet binnen 10 minuten is opgehaald (Pi uit, geen netwerk) wordt nooit meer geprint: de kassa ziet dat.
 - Papier van 80 mm (576 punten breed) of 58 mm.
 
-De printer moet op Linux als `/dev/usb/lp0` verschijnen (USB *Printer Class*). Zie je hem niet in EventVOX als
-aangesloten, kijk dan bij [problemen](problemen.md).
+### Welke printers
+
+| Soort | Printers | Instellen |
+|---|---|---|
+| **Star** (Star Graphic Mode) | TSP100III/IV (TSP143), TSP650II, TSP700II, TSP800II, mC-Print3, mPOP | Via USB herkent de Pi Star vanzelf |
+| **ESC/POS** | Epson TM-T20II/III, TM-T88V/VI/VII, TM-m30; Bixolon, Citizen (CT-S310, CT-S4000), Sewoo; de 80 mm-printers van Xprinter, Rongta, Munbyn, HPRT | Vanzelf (alles wat geen Star is) |
+
+Een printer via USB moet op Linux als `/dev/usb/lp0` verschijnen (USB *Printer Class*; bij een TSP100III die op *Vendor
+Class* staat niet). Zie je hem niet in EventVOX als aangesloten, kijk dan bij [problemen](problemen.md).
+
+**Een printer op het netwerk** (bijvoorbeeld een TSP143IIILAN of een TM-T20III met netwerkaansluiting): zet zijn adres in
+`/etc/eventvox-pi/config` (via SSH) en herstart de Pi (*Pi herstarten*):
+
+```
+PRINTER_DEVICE=192.168.1.60
+```
+
+De Pi print dan via poort 9100 (een andere poort: `192.168.1.60:9101`). Geef de printer een vast adres (in de router of
+op de printer zelf). Een Star op het netwerk: zet er ook `PRINTER_LANG=star` bij (over het netwerk kan de Pi het merk
+niet zien; zonder die regel gebruikt hij ESC/POS). Bij een netwerkprinter ziet EventVOX alleen of hij bereikbaar is,
+geen *Papier op*.
+
+Herkent de Pi het merk via USB verkeerd, dan kun je het ook vastzetten: `PRINTER_LANG=star` of `PRINTER_LANG=escpos`.
 
 ## Onderhoud
 
