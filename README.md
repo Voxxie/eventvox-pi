@@ -5,6 +5,8 @@ schermvullend de scanterminal van EventVOX, zonder meldingen of popups. Een USB-
 EventVOX ziet de Pi en kan hem **op afstand bedienen**, net als een Zebra met de kiosk-app
 [EventVOX-Webkiosk](https://github.com/Voxxie/eventvox-kioskapp): herladen, herstarten, bijwerken, Zoek mij en diagnose.
 Hij werkt zichzelf 's nachts bij, en met **Raspberry Pi Connect** kijk je op afstand mee.
+Met een **bonprinter** via USB (Star TSP100III) printen alle kassa's van de organisatie hun kassabon op deze Pi
+([bediening](docs/bediening.md#bonprinter)).
 
 ## Snel aan de slag
 

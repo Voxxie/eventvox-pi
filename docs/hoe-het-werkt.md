@@ -48,6 +48,10 @@
   (de eerste keer) of duurt het langer dan de vorige keer, dan schuift er een blokje heen en weer: hij is nog bezig.
   Zodra de kiosk er is, is de balk vol. Onderaan staat klein het versienummer van EventVOX-Pi.
 - NumLock aan in labwc (veel NFC-lezers en scanners typen hun cijfers op het numerieke toetsenblok)
+- Een bonprinter via USB is van de kiosk-gebruiker (udev-regel `70-eventvox-pi-printer.rules` en de groep `lp`), zodat
+  de agent erop print. De agent tekent elke bon in een tabblad op de achtergrond van Chromium (zonder scripts en zonder
+  netwerk, in de printweergave), zet hem om naar 1 bit per punt en stuurt hem in Star Graphic Mode (raster) naar
+  `/dev/usb/lp0` (`printer.py`)
 - Geen meldingen op het scherm, het scherm gaat nooit uit, geluid via HDMI (`kiosk.sh` kiest bij elke start
   de HDMI-geluidskaart van het aangesloten scherm)
 - Eigen naam en SSH-sleutels per Pi (`eventvox-<serienummer>`), ook als je een SD-kaart kloont

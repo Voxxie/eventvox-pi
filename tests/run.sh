@@ -11,7 +11,7 @@ else
   echo "(shellcheck niet geïnstalleerd: overgeslagen)"
 fi
 echo "== Python"
-python3 -m py_compile "$ROOT/pi/agent.py" "$ROOT/pi/wifi.py" "$ROOT/pi/ssh.py" "$ROOT/pi/splash.py"
+python3 -m py_compile "$ROOT/pi/agent.py" "$ROOT/pi/printer.py" "$ROOT/pi/wifi.py" "$ROOT/pi/ssh.py" "$ROOT/pi/splash.py"
 node --check "$ROOT/pi/bridge.js"
 node --check "$ROOT/pi/locate.js"
 node --check "$ROOT/pi/refresh.js"

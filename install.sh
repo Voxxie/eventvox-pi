@@ -115,7 +115,7 @@ fi
 step "EventVOX-Pi $(cat pi/VERSION) installeren in $OPT"
 mkdir -p "$OPT" "$CONF_DIR" "$STATE"
 install -m 0755 pi/agent.py pi/kiosk.sh pi/update.sh pi/cleanup.sh pi/wifi.py pi/ssh.py pi/splash.py "$OPT/"
-install -m 0644 pi/bridge.js pi/locate.js pi/maintenance.js pi/refresh.js pi/logo.tga pi/VERSION pi/VERSION_CODE "$OPT/"
+install -m 0644 pi/printer.py pi/bridge.js pi/locate.js pi/maintenance.js pi/refresh.js pi/logo.tga pi/VERSION pi/VERSION_CODE "$OPT/"
 install -m 0755 -o root -g root pi/eventvox-pi-root /usr/local/sbin/eventvox-pi-root
 install -m 0755 -o root -g root pi/identity.sh /usr/local/sbin/eventvox-pi-identity
 chown "$KIOSK_USER:$KIOSK_USER" "$STATE"
@@ -301,6 +301,16 @@ EOF
 # Geen "Last login" of welkomsttekst op het scherm voordat de kiosk start
 touch "$KIOSK_HOME/.hushlogin"
 chown -R "$KIOSK_USER:$KIOSK_USER" "$KIOSK_HOME/.config/labwc" "$KIOSK_HOME/.hushlogin"
+
+step "Bonprinter via USB (Star TSP100): de kiosk-gebruiker mag /dev/usb/lp* gebruiken"
+# Groep lp (na een herstart) en meteen bij het aansluiten: udev maakt de kiosk-gebruiker eigenaar van de printer
+getent group lp >/dev/null && usermod -aG lp "$KIOSK_USER"
+cat > /etc/udev/rules.d/70-eventvox-pi-printer.rules <<EOF
+# EventVOX-Pi (install.sh): een USB-printer (usblp) is van de kiosk-gebruiker, zodat de agent er bonnen op print
+SUBSYSTEM=="usbmisc", KERNEL=="lp[0-9]*", OWNER="$KIOSK_USER", GROUP="lp", MODE="0660"
+EOF
+udevadm control --reload 2>/dev/null || true
+udevadm trigger --subsystem-match=usbmisc 2>/dev/null || true
 
 # Geen eigen opstartlogo meer: dat vroeg een nieuwe initramfs, en daarmee startten Pi's niet meer op (v0.0.6 tot v0.0.9).
 # De opstart blijft die van Raspberry Pi OS; alleen de tekst gaat weg (quiet, logo.nologo), zie hieronder.
