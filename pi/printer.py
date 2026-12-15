@@ -265,3 +265,133 @@ def write(dev, data, timeout=WRITE_TIMEOUT_S):
         raise TimeoutError('Printer reageert niet')
     if 'error' in result:
         raise result['error']
+
+
+# --- printers vinden ---
+# Elke Pi meldt alle printers die hij vindt (getStatus().printers); EventVOX maakt er één printer van per uid, ook als
+# meer Pi's dezelfde netwerkprinter zien. uid: usb:<fabrikant>:<product>:<serienummer> (blijft gelijk op een andere
+# Pi of een andere USB-poort), usbport:<serienummer van de Pi>:<poort> zonder serienummer (alleen deze Pi, deze poort),
+# net:<MAC-adres> op het netwerk (net:<adres> als het MAC-adres niet te vinden is: een printer achter een router).
+
+CUTS = {'partial': '13', 'full': '9', 'none': '0'}   # EventVOX (cut) -> PRINTER_CUT
+SCAN_CONNECT_S = 0.4
+SCAN_THREADS = 64
+UID_SAFE = re.compile(r'[^A-Za-z0-9._-]')
+
+
+def _read(path, limit=200):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as fh:
+            return fh.read(limit).strip()
+    except OSError:
+        return ''
+
+
+def _safe(text, n=40):
+    return UID_SAFE.sub('', text)[:n]
+
+
+def usb_printers(sysfs='/sys', devdir='/dev/usb', host=''):
+    """
+    De printers via USB die de kernel kent (usblp: /sys/class/usbmisc/lpN):
+    [{ uid, kind: 'usb', model, device, connected }]. host: het serienummer van deze Pi (voor usbport:)
+    """
+    base = os.path.join(sysfs, 'class', 'usbmisc')
+    try:
+        names = sorted(n for n in os.listdir(base) if re.fullmatch(r'lp\d{1,2}', n))
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        dev = os.path.join(devdir, name)
+        try:
+            usb = os.path.dirname(os.path.realpath(os.path.join(base, name, 'device')))
+        except OSError:
+            continue
+        vid = _read(os.path.join(usb, 'idVendor')).lower()
+        pid = _read(os.path.join(usb, 'idProduct')).lower()
+        ser = _safe(_read(os.path.join(usb, 'serial')))
+        if re.fullmatch(r'[0-9a-f]{4}', vid) and re.fullmatch(r'[0-9a-f]{4}', pid) and len(ser) >= 4:
+            uid = f'usb:{vid}:{pid}:{ser}'
+        else:
+            uid = f'usbport:{_safe(host, 40) or "pi"}:{_safe(os.path.basename(usb), 40) or name}'
+        out.append({'uid': uid, 'kind': 'usb', 'model': model(dev, sysfs), 'device': dev, 'connected': os.path.exists(dev)})
+    return out
+
+
+def scan(hosts, port=NET_PORT, timeout=SCAN_CONNECT_S):
+    """De adressen uit hosts die een verbinding aannemen op port (raw printen): netwerkprinters zoeken"""
+    found = []
+    lock = threading.Lock()
+    todo = list(hosts)
+
+    def worker():
+        while True:
+            with lock:
+                if not todo:
+                    return
+                host = todo.pop()
+            try:
+                socket.create_connection((host, port), timeout=timeout).close()
+            except OSError:
+                continue
+            with lock:
+                found.append(host)
+
+    threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(SCAN_THREADS, len(todo)) or 0)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return sorted(found, key=lambda h: [int(x) if x.isdigit() else 0 for x in h.split('.')])
+
+
+def lan_hosts(ip):
+    """De andere adressen in de /24 van ip (een privé-adres); leeg zonder adres"""
+    m = re.fullmatch(r'(\d+\.\d+\.\d+)\.(\d+)', ip or '')
+    if not m:
+        return []
+    return [f'{m.group(1)}.{i}' for i in range(1, 255) if str(i) != m.group(2)]
+
+
+def arp_mac(ip, path='/proc/net/arp'):
+    """Het MAC-adres van ip uit de ARP-tabel (na een verbinding staat het erin), of None"""
+    try:
+        with open(path, encoding='ascii', errors='replace') as fh:
+            for line in fh.read(65536).splitlines()[1:]:
+                cols = line.split()
+                if len(cols) >= 4 and cols[0] == ip:
+                    mac = cols[3].lower()
+                    if re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}', mac) and mac != '00:00:00:00:00:00':
+                        return mac
+    except OSError:
+        pass
+    return None
+
+
+def http_title(host, port=80, timeout=2):
+    """Het model van een netwerkprinter: de <title> van zijn webpagina (de meeste bonprinters hebben er een), of None"""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as s:
+            s.settimeout(timeout)
+            s.sendall(b'GET / HTTP/1.0\r\nHost: ' + host.encode('ascii', 'replace') + b'\r\nUser-Agent: EventVOX-Pi\r\n\r\n')
+            data = b''
+            while len(data) < 65536:
+                chunk = s.recv(8192)
+                if not chunk:
+                    break
+                data += chunk
+                if b'</title>' in data.lower():
+                    break
+    except OSError:
+        return None
+    m = re.search(rb'<title[^>]*>([^<]{1,200})', data, re.I)
+    if not m:
+        return None
+    text = re.sub(r'\s+', ' ', m.group(1).decode('utf-8', 'replace'))
+    text = ''.join(c for c in text if c.isprintable()).strip()
+    return text[:60] or None
+
+
+def net_uid(host, mac):
+    return 'net:' + (mac if mac else _safe(host.lower(), 100))

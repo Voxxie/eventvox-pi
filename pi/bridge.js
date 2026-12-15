@@ -76,9 +76,9 @@
         setWifiProfiles: function (json) { send({ type: 'wifi', value: String(json) }); },
         /** SSH-sleutels van de beheerders uit EventVOX: { version, keys }; de agent zet ze in authorized_keys */
         setSshKeys: function (json) { send({ type: 'ssh', value: String(json) }); },
-        /** Of er een bonprinter via USB aan zit (die de agent ziet) */
+        /** Of er een bonprinter aan zit (via USB of op het netwerk, die de agent ziet) */
         hasPrinter: function () { return !!(state.status && state.status.printer && state.status.printer.connected); },
-        /** Een kassabon { id, document (HTML), width_mm 58|80 } printen; het antwoord komt als event webkiosk-print */
+        /** Een kassabon { id, document (HTML), width_mm 58|80, printer? { uid, lang, cut } } printen; het antwoord komt als event webkiosk-print */
         print: function (json) { send({ type: 'print', value: String(json) }); },
     };
     wifiEvent();
