@@ -23,7 +23,10 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    op goedkeuring wacht en nooit in het logboek.
    Bonprinter (`pi/printer.py`): `print(json { id, document, width_mm })` print een kassabon via USB (Star TSP100III,
    `/dev/usb/lp0`, Star Graphic Mode), het antwoord als event `webkiosk-print { id, ok, error? }`; `hasPrinter()`;
-   `getStatus().printer { connected, model?, error?, printed, last_printed_at? }` (backend `KioskDevices::kioskStatus`).
+   `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port? }` (backend
+   `KioskDevices::kioskStatus`). Wekker: met een printer luistert de agent op het LAN (poort 8787, `WAKE_PORT`, 0 = uit)
+   naar `/wake`; dat roept alleen `window.__evxPiWake` aan (event `webkiosk-print-wake`, de scanterminal haalt meteen
+   op), hoogstens elke 0,3 s, nooit een bon of gegevens; `wake_ip` alleen een RFC 1918-adres. De enige poort op het LAN.
    De bon wordt getekend in een eigen tabblad op de achtergrond: scripts uit, netwerk dicht (`Network.setBlockedURLs`),
    nooit in de scanterminal zelf; niets van de bon in het logboek.
 6. Root alleen via `pi/eventvox-pi-root` (`reboot`, `update`, `update-app`, `wifi`, `ssh`). Nachtelijk bijwerken (`auto_update`) staat standaard uit. `ssh` (`pi/ssh.py`): alleen publieke sleutels

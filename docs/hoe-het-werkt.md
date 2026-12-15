@@ -51,7 +51,10 @@
 - Een bonprinter via USB is van de kiosk-gebruiker (udev-regel `70-eventvox-pi-printer.rules` en de groep `lp`), zodat
   de agent erop print. De agent tekent elke bon in een tabblad op de achtergrond van Chromium (zonder scripts en zonder
   netwerk, in de printweergave), zet hem om naar 1 bit per punt en stuurt hem in Star Graphic Mode (raster) naar
-  `/dev/usb/lp0` (`printer.py`)
+  `/dev/usb/lp0` (`printer.py`). Met een printer aangesloten luistert de agent op het lokale netwerk op poort 8787
+  (`WAKE_PORT` in `/etc/eventvox-pi/config`, 0 = uit) naar `/wake`: een kassa wekt zo de scanterminal, die dan meteen
+  de bonnen ophaalt. Meer kan die poort niet (geen bon, geen gegevens, hoogstens een paar keer per seconde); de Pi meldt
+  zijn adres (alleen een privé-adres) aan EventVOX
 - Geen meldingen op het scherm, het scherm gaat nooit uit, geluid via HDMI (`kiosk.sh` kiest bij elke start
   de HDMI-geluidskaart van het aangesloten scherm)
 - Eigen naam en SSH-sleutels per Pi (`eventvox-<serienummer>`), ook als je een SD-kaart kloont

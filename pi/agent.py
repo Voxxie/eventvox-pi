@@ -15,11 +15,13 @@ herstarten en bijwerken gaan via sudo naar /usr/local/sbin/eventvox-pi-root (all
 Omgeving (voor tests): EVX_PI_CDP (standaard http://127.0.0.1:9222), EVX_PI_STATE (map met de staat, standaard
 /var/lib/eventvox-pi), EVX_PI_HOME (de map met bridge.js, standaard de map van dit script), EVX_PI_DRYRUN=1 (herstarten
 en bijwerken alleen in het logboek), EVX_PI_TICK (seconden tussen twee rondes, standaard 5), EVX_PI_PRINTER (de printer,
-standaard /dev/usb/lp0; in de tests een bestand).
+standaard /dev/usb/lp0; in de tests een bestand), EVX_PI_WAKE_PORT (de poort van de wekker, standaard 8787; 0 = uit).
 """
 import base64
 import collections
 import datetime
+import http.server
+import ipaddress
 import json
 import os
 import re
@@ -62,6 +64,12 @@ DEFAULT_PAGE_MATCH = r'^https://([a-z0-9-]+\.)*eventvox\.nl/scanterminal'
 # Instellingen uit EventVOX die een Pi gebruikt; de rest (NFC, trillen, volume, ...) hoort bij de Zebra
 SETTINGS = {'update_channel': ('stable', 'beta'), 'auto_update': bool, 'nightly_reload': bool, 'nightly_hour': (0, 23)}
 # Nachtelijk bijwerken staat standaard uit (sinds 0.0.14): bijwerken als iemand het in EventVOX vraagt, of aanzetten
+# Met een bonprinter: de kassa wekt de Pi via het lokale netwerk (http://<ip>:8787/wake) na het versturen van een bon,
+# zodat de scanterminal hem meteen ophaalt in plaats van bij de volgende ronde (3 s). Alleen een seintje: de bon zelf
+# komt altijd via EventVOX, dus wie de wekker aanroept kan niets printen of lezen. Hoogstens een paar keer per seconde.
+WAKE_PORT_DEFAULT = 8787
+WAKE_MIN_S = 0.3
+LAN_NETS = [ipaddress.IPv4Network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]   # RFC 1918
 DEFAULTS = {'update_channel': 'stable', 'auto_update': False, 'nightly_reload': True, 'nightly_hour': 4}
 
 
@@ -376,6 +384,54 @@ def uplink():
     return 'ethernet' if dev.startswith(('eth', 'en')) else 'wifi' if dev.startswith('wl') else None
 
 
+def lan_ip():
+    """Het IPv4-adres van de Pi op het lokale netwerk (van de standaardroute), alleen een privé-adres; anders None"""
+    m = re.search(r'\bsrc (\d+\.\d+\.\d+\.\d+)', run(['ip', 'route', 'get', '1.1.1.1']))
+    if not m:
+        return None
+    try:
+        ip = ipaddress.IPv4Address(m.group(1))
+    except ValueError:
+        return None
+    return str(ip) if any(ip in n for n in LAN_NETS) else None
+
+
+class WakeHandler(http.server.BaseHTTPRequestHandler):
+    """De wekker: alleen /wake (GET, POST, OPTIONS), antwoord 204 zonder inhoud. Ook de headers die Chrome vraagt
+    voor een aanroep van een https-pagina naar het lokale netwerk (Private/Local Network Access)."""
+    agent = None
+    server_version = 'EventVOX-Pi'
+    sys_version = ''
+
+    def _answer(self, wake):
+        if urllib.parse.urlsplit(self.path).path != '/wake':
+            self.send_response(404)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        if wake:
+            self.agent.wake()
+        self.send_response(204)
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST')
+        self.send_header('Access-Control-Allow-Private-Network', 'true')
+        self.send_header('Access-Control-Max-Age', '600')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+
+    def do_GET(self):
+        self._answer(True)
+
+    def do_POST(self):
+        self._answer(True)
+
+    def do_OPTIONS(self):
+        self._answer(False)
+
+    def log_message(self, *args):
+        pass   # niets in het logboek per aanroep
+
+
 def pi_health():
     """{ model, temperature_c, undervoltage, undervoltage_seen, throttled, disk_free_mb, disk_total_mb }, alleen wat bekend is"""
     out = {}
@@ -433,6 +489,9 @@ class Agent:
         self.rpic_busy = False
         self.print_lock = threading.Lock()
         self.print_error = None   # de laatste fout van de printer (None na een gelukte bon)
+        self.wake_server = None   # de wekker (pas met een printer aangesloten)
+        self.wake_port = None
+        self.wake_at = 0
 
     def save(self):
         write_json('state.json', self.state)
@@ -819,7 +878,47 @@ class Agent:
             out['error'] = self.print_error[:200]
         if self.state.get('printed_at'):
             out['last_printed_at'] = iso(self.state['printed_at'])
+        # Waar de kassa de Pi kan wekken (alleen met de printer aangesloten en de wekker aan)
+        ip = lan_ip() if out['connected'] and self.wake_server else None
+        if ip:
+            out['wake_ip'] = ip
+            out['wake_port'] = self.wake_port
         return out
+
+    def start_wake(self):
+        """De wekker aanzetten zodra er een printer is (WAKE_PORT in de config, 0 = uit); blijft daarna aan"""
+        if self.wake_server or not os.path.exists(printer.device_path(self.cfg)):
+            return
+        raw = os.environ.get('EVX_PI_WAKE_PORT') or self.cfg.get('WAKE_PORT') or str(WAKE_PORT_DEFAULT)
+        port = int(raw) if raw.isdigit() and int(raw) < 65536 else WAKE_PORT_DEFAULT
+        if port == 0:
+            return
+        WakeHandler.agent = self
+        try:
+            server = http.server.ThreadingHTTPServer(('0.0.0.0', port), WakeHandler)
+        except OSError as e:
+            if self.wake_port != -1:
+                self.log.add(f'Bonprinter: wekker op poort {port} niet gestart ({type(e).__name__})')
+            self.wake_port = -1
+            return
+        server.daemon_threads = True
+        self.wake_server, self.wake_port = server, port
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.log.add(f'Bonprinter: de kassa kan de Pi wekken op poort {port}')
+        self.push(True)
+
+    def wake(self):
+        """Een seintje van een kassa: de scanterminal haalt meteen de bonnen op (hoogstens elke WAKE_MIN_S)"""
+        now = time.monotonic()
+        if now - self.wake_at < WAKE_MIN_S:
+            return
+        self.wake_at = now
+        page = self.page
+        if page and page.alive:
+            try:
+                page.call('Runtime.evaluate', {'expression': 'window.__evxPiWake && window.__evxPiWake()'}, timeout=3)
+            except (ConnectionError, RuntimeError, OSError):
+                pass
 
     def print_job(self, raw):
         """Een bon uit WebKiosk.print({ id, document, width_mm }): tekenen, printen en het antwoord aan de pagina"""
@@ -1152,6 +1251,7 @@ class Agent:
         while True:
             try:
                 self.connect()
+                self.start_wake()
                 self.push()
                 self.check_maintenance()
                 self.check_clock()

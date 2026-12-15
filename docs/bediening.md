@@ -38,6 +38,11 @@ zonder printvenster, en meerdere kassa's printen op dezelfde printer.
 
 - De scanterminal haalt elke 3 seconden de bonnen op; de Pi tekent elke bon (zoals de kassa hem zou printen) en stuurt
   hem als afbeelding naar de printer. Tussen de tickets snijdt hij (*Elk ticket op een eigen bon*).
+- **Meteen printen**: staat de kassa op hetzelfde netwerk als de Pi, dan *wekt* de kassa de Pi direct na het versturen
+  (poort 8787 op de Pi, alleen een seintje: de bon zelf gaat altijd via EventVOX). Dan begint de bon meteen in plaats
+  van binnen 3 seconden. Chrome en Edge vragen daar de eerste keer toestemming voor (*apparaten op je lokale netwerk
+  vinden*): kies **Toestaan**. Safari, Firefox of een gastnetwerk dat toestellen van elkaar scheidt: dan print hij
+  gewoon binnen 3 seconden. Het adres van de Pi hoeft niet vast te staan; de Pi meldt het zelf aan EventVOX.
 - Op de terminalpagina in EventVOX staat de printer: het model, hoeveel bonnen hij printte en de laatste fout (zoals
   *Papier op* of *Geen printer aangesloten*). De kassa meldt een bon die niet geprint is.
 - Een bon die niet binnen 10 minuten is opgehaald (Pi uit, geen netwerk) wordt nooit meer geprint: de kassa ziet dat.

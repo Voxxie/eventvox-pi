@@ -35,6 +35,11 @@
         try { window.dispatchEvent(new CustomEvent('webkiosk-print', { detail: r })); } catch (e) { /* oud */ }
         if (typeof window.onWebKioskPrint === 'function') try { window.onWebKioskPrint(r); } catch (e) { /* pagina */ }
     };
+    // Een kassa wekte de Pi (http://<ip>:8787/wake): de scanterminal haalt meteen de bonnen op (event webkiosk-print-wake)
+    window.__evxPiWake = function () {
+        try { window.dispatchEvent(new CustomEvent('webkiosk-print-wake')); } catch (e) { /* oud */ }
+        if (typeof window.onWebKioskPrintWake === 'function') try { window.onWebKioskPrintWake(); } catch (e) { /* pagina */ }
+    };
     window.WebKiosk = {
         nfcAvailable: function () { return false; },
         nfcEnabled: function () { return false; },

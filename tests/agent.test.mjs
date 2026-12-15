@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const AGENT = fileURLToPath(new URL('../pi/agent.py', import.meta.url));
 const PORT = 9300 + Math.floor(Math.random() * 500);
+// De wekker van de bonprinter (in het echt 8787)
+const WAKE = 20000 + Math.floor(Math.random() * 20000);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 8000) {
     const end = Date.now() + ms;
@@ -51,7 +53,7 @@ before(async () => {
             EVX_PI_NFC_FAKE: join(stateDir, 'nfc'), EVX_PI_SYSTEMCTL: fileURLToPath(new URL('./fake-systemctl', import.meta.url)), FAKE_SYSTEMCTL: join(stateDir, 'units'), NMCLI: fileURLToPath(new URL('./fake-nmcli', import.meta.url)), FAKE_NM: stateDir,
             EVX_PI_ROOT_FAIL: join(stateDir, 'root-fail'),
             // De bonprinter: een bestand in plaats van /dev/usb/lp0 (er pas als de test hem "aansluit")
-            EVX_PI_PRINTER: join(stateDir, 'lp0'),
+            EVX_PI_PRINTER: join(stateDir, 'lp0'), EVX_PI_WAKE_PORT: String(WAKE),
             EVX_PI_RPI_CONNECT: fileURLToPath(new URL('./fake-rpi-connect', import.meta.url)), FAKE_RPIC: join(stateDir, 'rpic'),
             EVX_PI_PAGE_MATCH: '^http://127\\.0\\.0\\.1:\\d+/scanterminal' },
     });
@@ -437,6 +439,29 @@ test('a kassabon prints on a USB printer as Star raster: drawn without scripts o
     // Nothing of the bon in the log
     assert.doesNotMatch(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Testdorp|Ticket/);
     console.log(`bon getekend en omgezet in ${took} ms`);
+
+    // The wekker: with a printer the kassa can wake the Pi on the local network; the scanterminal hears it at once
+    await until(async () => (await status(page)).printer.wake_port === WAKE || (await fetch(`http://127.0.0.1:${WAKE}/wake`, { method: 'OPTIONS' }).then(() => true, () => false)));
+    const ps = (await status(page)).printer;
+    if (ps.wake_ip) {
+        assert.equal(ps.wake_port, WAKE);
+        assert.match(ps.wake_ip, /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/);
+    }
+    await page.evaluate(() => { window.__wakes = 0; window.addEventListener('webkiosk-print-wake', () => { window.__wakes++; }); });
+    const pre = await fetch(`http://127.0.0.1:${WAKE}/wake`, { method: 'OPTIONS' });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get('access-control-allow-private-network'), 'true');
+    assert.equal(pre.headers.get('access-control-allow-origin'), '*');
+    assert.equal(await page.evaluate(() => window.__wakes), 0, 'a preflight does not wake');
+    assert.equal((await fetch(`http://127.0.0.1:${WAKE}/wake`, { method: 'POST' })).status, 204);
+    await until(async () => (await page.evaluate(() => window.__wakes)) === 1);
+    // At most a few times per second: a burst wakes once
+    await wait(400);
+    await Promise.all([1, 2, 3, 4, 5].map(() => fetch(`http://127.0.0.1:${WAKE}/wake`)));
+    await wait(300);
+    assert.equal(await page.evaluate(() => window.__wakes), 2);
+    assert.equal((await fetch(`http://127.0.0.1:${WAKE}/print`)).status, 404, 'only /wake');
+    assert.doesNotMatch(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /wake\b/i);
     rmSync(lp);
     await page.close();
 });
