@@ -21,9 +21,15 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    wifi-netwerken uit EventVOX; `ssh_version`/`ssh_result` en `setSshKeys(json)` de SSH-sleutels van de beheerders. Opdrachten: `reload`, `restart` (browser), `reboot`, `update` (alles: EventVOX-Pi en apt, herstart bij iets nieuws), `update_app` (alleen EventVOX-Pi: agent en browser opnieuw, geen herstart), `locate`, `refresh_screen` (Scherm opfrissen, `pi/refresh.js`), `connect_signin`, `connect_signout`.
    `connect { installed, signed_in, verify_url?, verify_until? }`: Raspberry Pi Connect; de koppellink alleen zolang hij
    op goedkeuring wacht en nooit in het logboek.
-   Bonprinter (`pi/printer.py`): `print(json { id, document, width_mm })` print een kassabon via USB (`/dev/usb/lp0`) of
-   een netwerkprinter (`PRINTER_DEVICE=host[:poort]`, 9100), in Star Graphic Mode of ESC/POS (`GS v 0`; `PRINTER_LANG`,
-   anders USB-fabrikant 0519 = Star, de rest ESC/POS), het antwoord als event `webkiosk-print { id, ok, error? }`; `hasPrinter()`;
+   Bonprinter (`pi/printer.py`): `print(json { id, document, width_mm, printer? { uid, lang, cut } })` print een kassabon
+   op de printer met dat uid (alleen een printer die de Pi zelf kent, nooit een apparaat uit EventVOX; zonder `printer` of
+   met `legacy:`: de printer uit de config of de eerste die hij ziet) via USB (`/dev/usb/lpN`) of het netwerk (9100), in
+   Star Graphic Mode of ESC/POS (`GS v 0`; `lang` uit EventVOX, anders `PRINTER_LANG`, anders USB-fabrikant 0519 = Star,
+   de rest ESC/POS), het antwoord als event `webkiosk-print { id, ok, error? }`; `hasPrinter()`;
+   `getStatus().printers [{ uid, kind usb|network, model?, address?, device, connected, error? }]` (hoogstens 16): USB op
+   `usb:<vid>:<pid>:<serienummer>` (anders `usbport:<serienummer Pi>:<poort>`), netwerk op `net:<MAC>` (alleen met de instelling
+   `printer_scan` uit EventVOX, standaard uit: de /24 meteen en elke 10 minuten op 9100 afzoeken; `PRINTER_SCAN=1|0` in de
+   config gaat voor; `PRINTER_DEVICE=host[:poort]` werkt altijd, ook achter een router);
    `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port? }` (backend
    `KioskDevices::kioskStatus`). Wekker: met een printer luistert de agent op het LAN (poort 8787, `WAKE_PORT`, 0 = uit)
    naar `/wake`; dat roept alleen `window.__evxPiWake` aan (event `webkiosk-print-wake`, de scanterminal haalt meteen
@@ -43,7 +49,7 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
 | `install.sh` | Installeren (root); los gedownload haalt hij eerst het pakket van de nieuwste release |
 | `pi/agent.py` | De agent: Chrome DevTools Protocol (eigen kleine websocket, standaardbibliotheek van Python 3); leest ook NFC-lezers zonder toetsenbord-modus (PC/SC, pyscard) en typt het nummer als toetsaanslagen + Enter (de scanterminal leest `keydown`) |
 | `pi/bridge.js` / `pi/locate.js` / `pi/maintenance.js` / `pi/refresh.js` | `window.WebKiosk` in de scanterminal / Zoek mij / Onderhoud op het scherm (tijdens bijwerken en voor herstarten) / Scherm opfrissen |
-| `pi/printer.py` | Bonprinter: Star Graphic Mode of ESC/POS (raster, snijden tussen de tickets), USB of netwerk (9100), printerstatus (usblp), schrijven met een time-out; de agent tekent de bon (`render()`) |
+| `pi/printer.py` | Bonprinter: Star Graphic Mode of ESC/POS (raster, snijden tussen de tickets), USB of netwerk (9100), printerstatus (usblp), schrijven met een time-out; printers vinden (`usb_printers`, `scan`, `arp_mac`, `http_title`); de agent tekent de bon (`render()`) en kiest de printer (`target()`) |
 | `pi/kiosk.sh` | Chromium-lus (labwc autostart) |
 | `pi/splash.py` / `pi/logo.tga` | Het logo bij opstarten en afsluiten, rechtstreeks op de framebuffer (`eventvox-pi-splash.service`), met een voortgangsbalk naar de vorige opstartduur (`--progress`, eigen dienst die niets ophoudt). Nooit via de initramfs, `config.txt` of `cmdline.txt` (0.0.6 tot 0.0.9 startten daardoor niet) |
 | `pi/update.sh` | Bijwerken: pakket (SHA-256) en apt; herstart alleen als er iets nieuws was |

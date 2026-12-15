@@ -31,10 +31,24 @@ De scanterminal herkent een polsbandje ook als het nummer decimaal of in omgekee
 
 ## Bonprinter
 
-Een Pi kan ook de **bonprinter** zijn voor alle kassa's van de organisatie: sluit een bonprinter via USB aan, of laat
-de Pi printen naar een bonprinter op het netwerk (zie hieronder). In EventVOX geef je de terminal bij *Wijzigen* een naam bij **Bonprinter** (bijvoorbeeld *Bonprinter bar*);
-op elke kassa kies je die printer bij *Kassa-instellingen* → *Bonprinter*. Een kassabon gaat dan via EventVOX naar de Pi,
-zonder printvenster, en meerdere kassa's printen op dezelfde printer.
+Een Pi kan ook de **bonprinter** bedienen voor alle kassa's van de organisatie: sluit een of meer bonprinters via USB
+aan, of zet een bonprinter op hetzelfde netwerk. De Pi vindt ze zelf en meldt ze aan EventVOX:
+
+- **Via USB**: elke printer die als `/dev/usb/lp0`, `lp1`, ... verschijnt. EventVOX herkent hem aan zijn serienummer:
+  sluit je hem aan een andere Pi aan, dan houdt hij zijn naam en instellingen. (Een printer zonder serienummer wordt
+  herkend aan de USB-poort van die Pi.)
+- **Op het netwerk**: alleen als je het per terminal aanzet in EventVOX: *Kiosk-instellingen* → **Netwerkprinters
+  zoeken** (standaard uit). Dan zoekt de Pi meteen en daarna elke 10 minuten in zijn eigen netwerk (de /24, zoals
+  192.168.1.1–254) naar printers op poort 9100, en herkent ze aan hun MAC-adres. Zet het alleen aan op een netwerk dat
+  van jou is of waar het mag: op het netwerk van een locatie lijkt het op een poortscan. Zien meer Pi's dezelfde printer,
+  dan is het in EventVOX **één printer**, en kan **elke** Pi die hem ziet de bon printen: valt er een uit, dan print een
+  andere. Zet het daarom aan op twee Pi's bij dezelfde printer. Vastzetten op de Pi zelf: `PRINTER_SCAN=1` of `0` in
+  `/etc/eventvox-pi/config` (gaat voor EventVOX).
+
+In EventVOX staan ze bij **Terminals → Bonprinters**, eerst als *Nieuw* en uit. Kies **Instellen en aanzetten**, geef
+de printer een naam (bijvoorbeeld *Bonprinter bar*) en zet hem aan; daar kies je ook de printertaal en het snijden. Op
+elke kassa kies je die printer bij *Kassa-instellingen* → *Bonprinter*. Een kassabon gaat dan via EventVOX naar een Pi
+die de printer ziet, zonder printvenster, en meerdere kassa's printen op dezelfde printer.
 
 - De scanterminal haalt elke 3 seconden de bonnen op; de Pi tekent elke bon (zoals de kassa hem zou printen) en stuurt
   hem als afbeelding naar de printer. Tussen de tickets snijdt hij (*Elk ticket op een eigen bon*).
@@ -43,8 +57,10 @@ zonder printvenster, en meerdere kassa's printen op dezelfde printer.
   van binnen 3 seconden. Chrome en Edge vragen daar de eerste keer toestemming voor (*apparaten op je lokale netwerk
   vinden*): kies **Toestaan**. Safari, Firefox of een gastnetwerk dat toestellen van elkaar scheidt: dan print hij
   gewoon binnen 3 seconden. Het adres van de Pi hoeft niet vast te staan; de Pi meldt het zelf aan EventVOX.
-- Op de terminalpagina in EventVOX staat de printer: het model, hoeveel bonnen hij printte en de laatste fout (zoals
-  *Papier op* of *Geen printer aangesloten*). De kassa meldt een bon die niet geprint is.
+- Bij *Bonprinters* en op de terminalpagina in EventVOX staan de printers: het model, welke Pi's ze zien, en of ze
+  bereikbaar zijn (of de laatste fout, zoals *Papier op*). De kassa meldt een bon die niet geprint is.
+- Valt een Pi uit terwijl hij een bon print, dan meldt de kassa dat de bon niet geprint is; die bon wordt niet vanzelf
+  nog eens geprint (zo komt er nooit een dubbele bon).
 - Een bon die niet binnen 10 minuten is opgehaald (Pi uit, geen netwerk) wordt nooit meer geprint: de kassa ziet dat.
 - Papier van 80 mm (576 punten breed) of 58 mm.
 
@@ -52,13 +68,15 @@ zonder printvenster, en meerdere kassa's printen op dezelfde printer.
 
 | Soort | Printers | Instellen |
 |---|---|---|
-| **Star** (Star Graphic Mode) | TSP100III/IV (TSP143), TSP650II, TSP700II, TSP800II, mC-Print3, mPOP | Via USB herkent de Pi Star vanzelf |
+| **Star** (Star Graphic Mode) | TSP100III/IV (TSP143), TSP650II, TSP700II, TSP800II, mC-Print3, mPOP | Via USB herkent de Pi Star vanzelf; op het netwerk: kies *Star* bij de printer in EventVOX |
 | **ESC/POS** | Epson TM-T20II/III, TM-T88V/VI/VII, TM-m30; Bixolon, Citizen (CT-S310, CT-S4000), Sewoo; de 80 mm-printers van Xprinter, Rongta, Munbyn, HPRT | Vanzelf (alles wat geen Star is) |
 
 Een printer via USB moet op Linux als `/dev/usb/lp0` verschijnen (USB *Printer Class*; bij een TSP100III die op *Vendor
 Class* staat niet). Zie je hem niet in EventVOX als aangesloten, kijk dan bij [problemen](problemen.md).
 
-**Een printer op het netwerk** (bijvoorbeeld een TSP143IIILAN of een TM-T20III met netwerkaansluiting): zet zijn adres in
+**Een printer op het netwerk** (bijvoorbeeld een TSP143IIILAN of een TM-T20III met netwerkaansluiting) vindt de Pi
+vanzelf als hij in hetzelfde netwerk staat en *Netwerkprinters zoeken* aan staat. Zonder zoeken, of in een ander netwerk
+(achter een router), zet je zijn adres in
 `/etc/eventvox-pi/config` (via SSH) en herstart de Pi (*Pi herstarten*):
 
 ```
@@ -66,11 +84,12 @@ PRINTER_DEVICE=192.168.1.60
 ```
 
 De Pi print dan via poort 9100 (een andere poort: `192.168.1.60:9101`). Geef de printer een vast adres (in de router of
-op de printer zelf). Een Star op het netwerk: zet er ook `PRINTER_LANG=star` bij (over het netwerk kan de Pi het merk
-niet zien; zonder die regel gebruikt hij ESC/POS). Bij een netwerkprinter ziet EventVOX alleen of hij bereikbaar is,
-geen *Papier op*.
+op de printer zelf). Een Star op het netwerk: kies bij die printer in EventVOX de printertaal *Star* (over het netwerk
+kan de Pi het merk niet zien; anders gebruikt hij ESC/POS). Bij een netwerkprinter ziet EventVOX alleen of hij
+bereikbaar is, geen *Papier op*.
 
-Herkent de Pi het merk via USB verkeerd, dan kun je het ook vastzetten: `PRINTER_LANG=star` of `PRINTER_LANG=escpos`.
+Herkent de Pi het merk via USB verkeerd, kies dan de printertaal in EventVOX. (Oudere manier, voor alle printers van
+die Pi: `PRINTER_LANG=star` of `PRINTER_LANG=escpos` in de config; wat in EventVOX gekozen is, gaat voor.)
 
 ## Onderhoud
 

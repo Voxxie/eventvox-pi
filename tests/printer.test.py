@@ -105,3 +105,75 @@ try:
     check(False, 'printen naar een printer die er niet is')
 except OSError:
     check(True, 'printen naar een printer die er niet is: een fout (de agent meldt "Netwerkprinter niet bereikbaar")')
+
+# --- printers vinden ---
+with tempfile.TemporaryDirectory() as d:
+    def usb_dev(lp, port, vid, pid, serial, product):
+        usb = os.path.join(d, 'devices', 'usb1', port)
+        os.makedirs(os.path.join(usb, port + ':1.0'))
+        os.makedirs(os.path.join(d, 'class', 'usbmisc', lp))
+        os.symlink(os.path.join(usb, port + ':1.0'), os.path.join(d, 'class', 'usbmisc', lp, 'device'))
+        for name, value in (('idVendor', vid), ('idProduct', pid), ('serial', serial), ('product', product)):
+            if value is not None:
+                with open(os.path.join(usb, name), 'w') as f:
+                    f.write(value + '\n')
+        open(os.path.join(d, lp), 'w').close()
+
+    usb_dev('lp0', '1-1.2', '04B8', '0e28', 'X5ZK012345', 'TM-T20III')
+    usb_dev('lp1', '1-1.3', '0519', '0003', None, 'TSP143IIIU')   # zonder serienummer
+    os.makedirs(os.path.join(d, 'class', 'usbmisc', 'hiddev0'))  # geen printer
+    found = printer.usb_printers(d, d, 'pi-serial 01')
+    check([p['uid'] for p in found] == ['usb:04b8:0e28:X5ZK012345', 'usbport:pi-serial01:1-1.3'],
+          'twee USB-printers: op serienummer, en zonder serienummer op de poort van deze Pi')
+    check(found[0]['device'] == os.path.join(d, 'lp0') and found[0]['connected'] and found[0]['model'] == 'TM-T20III', 'apparaat, aangesloten, model')
+    os.remove(os.path.join(d, 'lp1'))
+    check(not printer.usb_printers(d, d, 'x')[1]['connected'], 'apparaat weg: niet aangesloten')
+check(printer.usb_printers('/nergens') == [], 'geen usbmisc: geen printers')
+
+check(printer.lan_hosts('192.168.1.50')[:2] == ['192.168.1.1', '192.168.1.2'] and len(printer.lan_hosts('192.168.1.50')) == 253
+      and '192.168.1.50' not in printer.lan_hosts('192.168.1.50'), 'de /24 van de Pi, zonder zichzelf')
+check(printer.lan_hosts(None) == [], 'zonder adres: niets afzoeken')
+
+with tempfile.TemporaryDirectory() as d:
+    arp = os.path.join(d, 'arp')
+    with open(arp, 'w') as f:
+        f.write('IP address       HW type     Flags       HW address            Mask     Device\n'
+                '192.168.1.60     0x1         0x2         00:11:62:AA:BB:CC     *        eth0\n'
+                '192.168.1.61     0x1         0x0         00:00:00:00:00:00     *        eth0\n')
+    check(printer.arp_mac('192.168.1.60', arp) == '00:11:62:aa:bb:cc', 'MAC-adres uit de ARP-tabel')
+    check(printer.arp_mac('192.168.1.61', arp) is None, 'onvolledig: geen MAC-adres')
+    check(printer.arp_mac('192.168.1.6', arp) is None, 'niet in de tabel')
+check(printer.net_uid('192.168.1.60', '00:11:62:aa:bb:cc') == 'net:00:11:62:aa:bb:cc', 'uid op MAC-adres')
+check(printer.net_uid('Bon-Bar.local', None) == 'net:bon-bar.local', 'zonder MAC-adres: op adres')
+
+# Zoeken: twee "printers" op 127.0.0.1 en 127.0.0.2 (dezelfde poort), 127.0.0.3 neemt niets aan
+servers = []
+for host in ('127.0.0.1', '127.0.0.2'):
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind((host, 0 if not servers else servers[0].getsockname()[1]))
+    s.listen(5)
+    servers.append(s)
+sport = servers[0].getsockname()[1]
+check(printer.scan(['127.0.0.3', '127.0.0.2', '127.0.0.1'], sport) == ['127.0.0.1', '127.0.0.2'], 'zoeken: wie een verbinding aanneemt, op volgorde')
+for s in servers:
+    s.close()
+
+# Het model van een netwerkprinter: de <title> van zijn webpagina
+web = socket.socket()
+web.bind(('127.0.0.1', 0))
+web.listen(1)
+
+
+def serve_web():
+    c, _ = web.accept()
+    c.recv(4096)
+    c.sendall(b'HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<html><head><TITLE>\n  Star TSP143IIILAN \x07</TITLE></head></html>')
+    c.close()
+
+
+threading.Thread(target=serve_web, daemon=True).start()
+check(printer.http_title('127.0.0.1', web.getsockname()[1]) == 'Star TSP143IIILAN', 'model uit de webpagina')
+web.close()
+check(printer.http_title('127.0.0.1', 1, timeout=0.5) is None, 'geen webpagina: geen model')
+check(printer.CUTS == {'partial': '13', 'full': '9', 'none': '0'}, 'snijden uit EventVOX')

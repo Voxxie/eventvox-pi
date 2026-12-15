@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +19,8 @@ const AGENT = fileURLToPath(new URL('../pi/agent.py', import.meta.url));
 const PORT = 9300 + Math.floor(Math.random() * 500);
 // De wekker van de bonprinter (in het echt 8787)
 const WAKE = 20000 + Math.floor(Math.random() * 20000);
+// Een netwerkprinter (in het echt poort 9100) op 127.0.0.1
+const NETP = 40000 + Math.floor(Math.random() * 10000);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 8000) {
     const end = Date.now() + ms;
@@ -52,6 +55,7 @@ before(async () => {
     for (const d of ['net', 'dmi']) if (existsSync(`/sys/class/${d}`)) symlinkSync(`/sys/class/${d}`, join(sys, 'class', d));
     symlinkSync(join(sys, 'devices', 'usb1', '1-1', '1-1:1.0'), join(sys, 'class', 'usbmisc', 'lp0', 'device'));
     usbPrinter('0519', 'Star', 'TSP143IIIU');
+    writeFileSync(join(stateDir, 'arp'), 'IP address       HW type     Flags       HW address            Mask     Device\n127.0.0.1        0x1         0x2         00:11:62:AA:BB:CC     *        eth0\n');
     agent = spawn('python3', [AGENT], {
         env: { ...process.env, EVX_PI_CDP: `http://127.0.0.1:${PORT}`, EVX_PI_STATE: stateDir, EVX_PI_DRYRUN: '1', EVX_PI_TICK: '0.3',
             // Wifi: wifi.py zonder sudo, met een nagebootste nmcli
@@ -60,7 +64,9 @@ before(async () => {
             EVX_PI_NFC_FAKE: join(stateDir, 'nfc'), EVX_PI_SYSTEMCTL: fileURLToPath(new URL('./fake-systemctl', import.meta.url)), FAKE_SYSTEMCTL: join(stateDir, 'units'), NMCLI: fileURLToPath(new URL('./fake-nmcli', import.meta.url)), FAKE_NM: stateDir,
             EVX_PI_ROOT_FAIL: join(stateDir, 'root-fail'),
             // De bonprinter: een bestand in plaats van /dev/usb/lp0 (er pas als de test hem "aansluit")
-            EVX_PI_PRINTER: join(stateDir, 'lp0'), EVX_PI_WAKE_PORT: String(WAKE), EVX_PI_SYSFS: join(stateDir, 'sys'),
+            EVX_PI_PRINTER: join(stateDir, 'lp0'), EVX_PI_PRINTER_DIR: stateDir, EVX_PI_WAKE_PORT: String(WAKE), EVX_PI_SYSFS: join(stateDir, 'sys'),
+            // Netwerkprinters zoeken: alleen 127.0.0.1 op NETP, vaak (in het echt de /24 op 9100, elke 10 minuten); het MAC-adres uit een eigen ARP-tabel
+            EVX_PI_SCAN_HOSTS: '127.0.0.1', EVX_PI_SCAN_PORT: String(NETP), EVX_PI_SCAN_EVERY: '1', EVX_PI_NET_CHECK: '0.5', EVX_PI_ARP: join(stateDir, 'arp'),
             EVX_PI_RPI_CONNECT: fileURLToPath(new URL('./fake-rpi-connect', import.meta.url)), FAKE_RPIC: join(stateDir, 'rpic'),
             EVX_PI_PAGE_MATCH: '^http://127\\.0\\.0\\.1:\\d+/scanterminal' },
     });
@@ -519,6 +525,66 @@ test('a kassabon prints on a USB printer as Star raster (and ESC/POS for an Epso
     // Just as much black as the Star bon of the same document (the same drawing)
     assert.ok(Math.abs(pos.black - star.black) < star.black * 0.02, `black ${pos.black} vs ${star.black}`);
     usbPrinter('0519', 'Star', 'TSP143IIIU');
+    rmSync(lp);
+    await page.close();
+});
+
+test('every printer the Pi finds is reported (USB by serial number, the network by MAC address); a bon goes to the printer EventVOX names, in its language and cut', async () => {
+    const page = await terminalPage();
+    const lp = join(stateDir, 'lp0');
+    const dir = join(stateDir, 'sys', 'devices', 'usb1', '1-1');
+    writeFileSync(join(dir, 'idProduct'), '0003\n');
+    writeFileSync(join(dir, 'serial'), 'STAR 1234/x\n');
+    writeFileSync(lp, '');
+    const usb = await until(async () => (await status(page)).printers?.find((p) => p.kind === 'usb' && p.connected));
+    assert.deepEqual(usb, { uid: 'usb:0519:0003:STAR1234x', kind: 'usb', model: 'Star TSP143IIIU', device: lp, connected: true });
+
+    // A network printer (ESC/POS on port 9100) turns up (the checks only connect: those bring no bytes). Not searched for
+    // until EventVOX turns printer_scan on for this terminal; then found by the scan, its MAC address from the ARP table
+    const got = [];
+    const net = createNetServer((c) => { const parts = []; c.on('data', (d) => parts.push(d)); c.on('end', () => { if (parts.length) got.push(Buffer.concat(parts)); }); c.on('error', () => {}); });
+    await new Promise((r) => net.listen(NETP, '127.0.0.1', r));
+    await wait(2500);
+    assert.ok(!(await status(page)).printers.some((p) => p.kind === 'network'), 'no searching by default');
+    await page.evaluate(() => window.WebKiosk.applySettings(JSON.stringify({ version: 50, values: { printer_scan: true } })));
+    const np = await until(async () => (await status(page)).printers?.find((p) => p.kind === 'network'), 10000);
+    assert.deepEqual(np, { uid: 'net:00:11:62:aa:bb:cc', kind: 'network', model: `Netwerkprinter 127.0.0.1:${NETP}`, address: '127.0.0.1', device: `127.0.0.1:${NETP}`, connected: true });
+    assert.match(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Netwerkprinter gevonden/);
+
+    // EventVOX names the printer and how: full cut on the network printer, Star without cutting on USB
+    assert.deepEqual(await printBon(page, { id: 'job-n1', document: BON(base), width_mm: 80, printer: { uid: np.uid, device: '/etc/passwd', lang: 'escpos', cut: 'full' } }), { id: 'job-n1', ok: true });
+    await until(() => got.length === 1);
+    const pos = parseEscpos(got[0]);
+    assert.ok(pos.init && pos.cuts.length === 2, 'ESC/POS, cut per ticket');
+    assert.equal(pos.cutEnd, 'A', 'full cut at the end');
+    rmSync(lp);
+    writeFileSync(lp, '');
+    assert.deepEqual(await printBon(page, { id: 'job-n2', document: BON(base), width_mm: 80, printer: { uid: usb.uid, lang: 'star', cut: 'none' } }), { id: 'job-n2', ok: true });
+    assert.deepEqual(parseStar(readFileSync(lp)).header, ['R', 'A', 'P0', 'F0', 'E0'], 'Star, no cutting');
+    assert.equal(got.length, 1, 'nothing more on the network printer');
+    // A printer this Pi does not know: never a device EventVOX names
+    assert.deepEqual(await printBon(page, { id: 'job-n3', document: BON(base), width_mm: 80, printer: { uid: 'net:aa:aa:aa:aa:aa:aa', device: '/etc/passwd' } }),
+        { id: 'job-n3', ok: false, error: 'Deze Pi ziet de printer niet (meer)' });
+    // A bon for the printer of before 0.0.25 (legacy): the first printer the Pi sees
+    rmSync(lp);
+    writeFileSync(lp, '');
+    assert.deepEqual(await printBon(page, { id: 'job-n4', document: BON(base), width_mm: 80, printer: { uid: 'legacy:00000000-0000-4000-8000-000000000000', lang: 'auto', cut: 'partial' } }), { id: 'job-n4', ok: true });
+    assert.deepEqual(parseStar(readFileSync(lp)).header, ['R', 'A', 'P0', 'F13', 'E13'], 'Star by its USB maker, partial cut');
+
+    // The network printer goes away: reported as not reachable, and a bon for it says so
+    await new Promise((r) => net.close(r));
+    await until(async () => (await status(page)).printers?.find((p) => p.uid === np.uid && !p.connected), 10000);
+    assert.equal((await status(page)).printers.find((p) => p.uid === np.uid).error, 'Netwerkprinter niet bereikbaar');
+    assert.deepEqual(await printBon(page, { id: 'job-n5', document: BON(base), width_mm: 80, printer: { uid: np.uid, lang: 'escpos', cut: 'full' } }),
+        { id: 'job-n5', ok: false, error: 'Netwerkprinter niet bereikbaar' });
+    // Turned off again: what the search found is forgotten
+    await new Promise((r) => net.listen(NETP, '127.0.0.1', r));
+    await until(async () => (await status(page)).printers?.find((p) => p.uid === np.uid && p.connected), 10000);
+    await page.evaluate(() => window.WebKiosk.applySettings(JSON.stringify({ version: 51, values: {} })));
+    await until(async () => !(await status(page)).printers.some((p) => p.kind === 'network'), 10000);
+    await new Promise((r) => net.close(r));
+    rmSync(join(dir, 'idProduct'));
+    rmSync(join(dir, 'serial'));
     rmSync(lp);
     await page.close();
 });

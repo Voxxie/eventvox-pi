@@ -6,8 +6,9 @@ kiosk-app EventVOX-Webkiosk op een Zebra.
 Chromium draait met een debugpoort op 127.0.0.1 (kiosk.sh). De agent verbindt daarmee (Chrome DevTools Protocol, een
 websocket) en zet in de scanterminal `window.WebKiosk` (bridge.js). De scanterminal geeft daarmee bij elke heartbeat de
 staat van de Pi mee (`kiosk_status`: versie, wifi, temperatuur, onderspanning, ...) en geeft opdrachten en instellingen
-uit EventVOX door (herladen, browser herstarten, Pi herstarten, bijwerken, Zoek mij). Met een bonprinter via USB
-print hij de kassabonnen die de scanterminal ophaalt (print_job, printer.py).
+uit EventVOX door (herladen, browser herstarten, Pi herstarten, bijwerken, Zoek mij). Hij zoekt bonprinters (via USB
+en op het lokale netwerk), meldt ze aan EventVOX en print de kassabonnen die de scanterminal ophaalt (print_job,
+printer.py).
 
 Alleen de standaardbibliotheek van Python 3, geen extra pakketten. Draait als de kiosk-gebruiker (systemd --user);
 herstarten en bijwerken gaan via sudo naar /usr/local/sbin/eventvox-pi-root (alleen die twee opdrachten).
@@ -15,7 +16,11 @@ herstarten en bijwerken gaan via sudo naar /usr/local/sbin/eventvox-pi-root (all
 Omgeving (voor tests): EVX_PI_CDP (standaard http://127.0.0.1:9222), EVX_PI_STATE (map met de staat, standaard
 /var/lib/eventvox-pi), EVX_PI_HOME (de map met bridge.js, standaard de map van dit script), EVX_PI_DRYRUN=1 (herstarten
 en bijwerken alleen in het logboek), EVX_PI_TICK (seconden tussen twee rondes, standaard 5), EVX_PI_PRINTER (de printer,
-standaard /dev/usb/lp0; in de tests een bestand), EVX_PI_WAKE_PORT (de poort van de wekker, standaard 8787; 0 = uit).
+standaard /dev/usb/lp0; in de tests een bestand), EVX_PI_PRINTER_DIR (waar usblp de printers zet, standaard /dev/usb),
+EVX_PI_WAKE_PORT (de poort van de wekker, standaard 8787; 0 = uit), EVX_PI_PRINTER_SCAN (0 = het netwerk niet
+afzoeken), EVX_PI_SCAN_HOSTS (adressen om af te zoeken, met komma's; standaard de /24 van de Pi), EVX_PI_SCAN_PORT
+(standaard 9100), EVX_PI_SCAN_EVERY en EVX_PI_NET_CHECK (seconden, standaard 600 en 20), EVX_PI_ARP (standaard
+/proc/net/arp).
 """
 import base64
 import collections
@@ -62,15 +67,24 @@ LOG_LINES = 300
 # Alleen op deze pagina's komt window.WebKiosk (de scanterminal, ook op een eigen domein: zie PAGE_MATCH in de config)
 DEFAULT_PAGE_MATCH = r'^https://([a-z0-9-]+\.)*eventvox\.nl/scanterminal'
 # Instellingen uit EventVOX die een Pi gebruikt; de rest (NFC, trillen, volume, ...) hoort bij de Zebra
-SETTINGS = {'update_channel': ('stable', 'beta'), 'auto_update': bool, 'nightly_reload': bool, 'nightly_hour': (0, 23)}
+SETTINGS = {'update_channel': ('stable', 'beta'), 'auto_update': bool, 'nightly_reload': bool, 'nightly_hour': (0, 23), 'printer_scan': bool}
 # Nachtelijk bijwerken staat standaard uit (sinds 0.0.14): bijwerken als iemand het in EventVOX vraagt, of aanzetten
 # Met een bonprinter: de kassa wekt de Pi via het lokale netwerk (http://<ip>:8787/wake) na het versturen van een bon,
 # zodat de scanterminal hem meteen ophaalt in plaats van bij de volgende ronde (3 s). Alleen een seintje: de bon zelf
 # komt altijd via EventVOX, dus wie de wekker aanroept kan niets printen of lezen. Hoogstens een paar keer per seconde.
 WAKE_PORT_DEFAULT = 8787
 WAKE_MIN_S = 0.3
+# Netwerkprinters: alleen met de instelling printer_scan uit EventVOX (standaard uit: op een netwerk van anderen lijkt
+# het op een poortscan; PRINTER_SCAN=1 of 0 in de config gaat voor) de /24 van de Pi afzoeken op poort 9100, meteen en
+# daarna elke 10 minuten; de gevonden printers elke 20 s nagaan; een printer die een uur niet bereikbaar was valt weg
+SCAN_EVERY_S = float(os.environ.get('EVX_PI_SCAN_EVERY') or 600)
+NET_CHECK_S = float(os.environ.get('EVX_PI_NET_CHECK') or 20)
+NET_FORGET_S = 3600
+MAX_PRINTERS = 16
+PRINTER_DIR = os.environ.get('EVX_PI_PRINTER_DIR', '/dev/usb')
+ARP = os.environ.get('EVX_PI_ARP', '/proc/net/arp')
 LAN_NETS = [ipaddress.IPv4Network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]   # RFC 1918
-DEFAULTS = {'update_channel': 'stable', 'auto_update': False, 'nightly_reload': True, 'nightly_hour': 4}
+DEFAULTS = {'update_channel': 'stable', 'auto_update': False, 'nightly_reload': True, 'nightly_hour': 4, 'printer_scan': False}
 
 
 class PrintProblem(Exception):
@@ -492,7 +506,9 @@ class Agent:
         self.wake_server = None   # de wekker (pas met een printer aangesloten)
         self.wake_port = None
         self.wake_at = 0
-        self.printer_seen = (None, 0, False)   # (adres, wanneer, bereikbaar): een netwerkprinter hoogstens elke 20 s nagaan
+        self.net_printers = {}    # uid -> netwerkprinter { uid, kind, model, address, device, connected, seen_at }
+        self.net_lock = threading.Lock()
+        self.print_errors = {}    # uid -> de fout van de laatste bon op die printer
 
     def save(self):
         write_json('state.json', self.state)
@@ -545,6 +561,7 @@ class Agent:
                 c.update(self.rpic_pending)
             s['connect'] = c
         s['printer'] = self.printer_state()
+        s['printers'] = self.printers_now()
         if update.get('checked_at'):
             s['update'] = {'checked_at': update['checked_at'], 'result': str(update.get('result', ''))[:160]}
         return s
@@ -868,34 +885,136 @@ class Agent:
 
     # --- bonprinter (printer.py) ---
 
-    def printer_there(self, fresh=False):
-        """Of de printer er is: USB-apparaat, of een netwerkprinter die een verbinding aanneemt (hoogstens elke 20 s nagegaan)"""
+    def manual_device(self):
+        """De printer uit de config (PRINTER_DEVICE of EVX_PI_PRINTER), of None: dan alleen wat de Pi zelf vindt"""
+        dev = os.environ.get('EVX_PI_PRINTER') or self.cfg.get('PRINTER_DEVICE') or ''
+        return dev.strip() or None
+
+    def scan_on(self):
+        """Netwerkprinters zoeken: EVX_PI_PRINTER_SCAN of PRINTER_SCAN (1/0) in de config, anders de instelling uit EventVOX"""
+        forced = (os.environ.get('EVX_PI_PRINTER_SCAN') or self.cfg.get('PRINTER_SCAN') or '').strip()
+        if forced in ('0', '1'):
+            return forced == '1'
+        return self.setting('printer_scan') is True
+
+    def printers_now(self):
+        """
+        Alle printers die deze Pi nu kent: via USB (usblp), de printer uit de config, en op het netwerk (printer_loop):
+        [{ uid, kind, model, address?, device, connected, error? }]
+        """
+        found = printer.usb_printers(SYSFS, PRINTER_DIR, serial())
+        manual = self.manual_device()
+        if manual and not printer.network(manual) and not any(p['device'] == manual for p in found):
+            found.append({'uid': 'usbport:' + printer._safe(serial(), 40) + ':' + printer._safe(os.path.basename(manual), 40),
+                          'kind': 'usb', 'model': printer.model(manual, SYSFS), 'device': manual, 'connected': os.path.exists(manual)})
+        with self.net_lock:
+            found += [{k: v for k, v in p.items() if k != 'seen_at'} for p in self.net_printers.values()]
+        out = []
+        for p in found[:MAX_PRINTERS]:
+            p = {k: v for k, v in p.items() if v is not None}
+            err = self.print_errors.get(p['uid'])
+            if not p['connected']:
+                p['error'] = 'Netwerkprinter niet bereikbaar' if p['kind'] == 'network' else 'Geen printer aangesloten'
+            elif err:
+                p['error'] = err
+            out.append(p)
+        return out
+
+    def printer_there(self):
+        """Of er een printer aangesloten is (USB, of een netwerkprinter die de laatste controle antwoordde)"""
+        if any(p['connected'] for p in self.printers_now()):
+            return True
         dev = printer.device_path(self.cfg)
-        if not printer.network(dev):
-            return os.path.exists(dev)
-        addr, at, ok = self.printer_seen
-        if fresh or addr != dev or time.monotonic() - at > 20:
-            ok = printer.reachable(dev)
-            self.printer_seen = (dev, time.monotonic(), ok)
-        return ok
+        return not printer.network(dev) and os.path.exists(dev)
 
     def printer_state(self):
         """Voor getStatus(): { connected, model?, error?, printed, last_printed_at? }; nooit wat er op de bon stond"""
-        dev = printer.device_path(self.cfg)
+        ready = [p for p in self.printers_now() if p['connected']]
         out = {'connected': self.printer_there(), 'printed': int(self.state.get('printed', 0))}
-        m = printer.model(dev, SYSFS) if out['connected'] else None
+        m = ready[0].get('model') if ready else None
+        if not m and out['connected']:
+            m = printer.model(printer.device_path(self.cfg), SYSFS)
         if m:
             out['model'] = m
         if self.print_error:
             out['error'] = self.print_error[:200]
         if self.state.get('printed_at'):
             out['last_printed_at'] = iso(self.state['printed_at'])
-        # Waar de kassa de Pi kan wekken (alleen met de printer aangesloten en de wekker aan)
+        # Waar de kassa de Pi kan wekken (alleen met een printer aangesloten en de wekker aan)
         ip = lan_ip() if out['connected'] and self.wake_server else None
         if ip:
             out['wake_ip'] = ip
             out['wake_port'] = self.wake_port
         return out
+
+    def printer_loop(self):
+        """Op de achtergrond: netwerkprinters zoeken (hoogstens elke SCAN_EVERY_S) en de gevonden elke NET_CHECK_S nagaan"""
+        last_scan = None
+        while True:
+            try:
+                on = self.scan_on()
+                if not on and last_scan is not None:
+                    # Uitgezet: vergeten wat het zoeken vond (een printer uit PRINTER_DEVICE blijft)
+                    last_scan = None
+                    manual = self.manual_device()
+                    net = printer.network(manual) if manual else None
+                    with self.net_lock:
+                        for uid in [u for u, p in self.net_printers.items() if printer.network(p['device']) != net]:
+                            del self.net_printers[uid]
+                if on and (last_scan is None or time.monotonic() - last_scan >= SCAN_EVERY_S):
+                    last_scan = time.monotonic()
+                    self.scan_network()
+                self.check_net_printers()
+            except (OSError, ValueError) as e:
+                self.log.add('Printers zoeken: ' + type(e).__name__)
+            time.sleep(NET_CHECK_S)
+
+    def net_entry(self, host, port):
+        """Een gevonden netwerkprinter; het model van zijn webpagina (eens per printer), anders zijn adres"""
+        mac = printer.arp_mac(host, ARP)
+        uid = printer.net_uid(host, mac)
+        dev = f'{host}:{port}'   # altijd met de poort (zo bewaart EventVOX hem)
+        with self.net_lock:
+            old = self.net_printers.get(uid)
+        m = (old or {}).get('model') or printer.http_title(host) or printer.model(dev)
+        return {'uid': uid, 'kind': 'network', 'model': m, 'address': host, 'device': dev, 'connected': True, 'seen_at': time.monotonic()}
+
+    def remember(self, entry):
+        with self.net_lock:
+            new = entry['uid'] not in self.net_printers
+            # Hetzelfde adres met een ander uid (een ander toestel kreeg het adres): het oude weg
+            for uid in [u for u, p in self.net_printers.items() if p['address'] == entry['address'] and u != entry['uid']]:
+                del self.net_printers[uid]
+            self.net_printers[entry['uid']] = entry
+        if new:
+            self.log.add('Netwerkprinter gevonden: ' + (entry.get('model') or entry['address']))
+
+    def scan_network(self):
+        hosts_env = os.environ.get('EVX_PI_SCAN_HOSTS')
+        hosts = [h.strip() for h in hosts_env.split(',') if h.strip()] if hosts_env else printer.lan_hosts(lan_ip())
+        port = int(os.environ.get('EVX_PI_SCAN_PORT') or printer.NET_PORT)
+        for host in printer.scan(hosts, port)[:MAX_PRINTERS]:
+            self.remember(self.net_entry(host, port))
+
+    def check_net_printers(self):
+        manual = self.manual_device()
+        net = printer.network(manual) if manual else None
+        with self.net_lock:
+            known = list(self.net_printers.values())
+        if net and not any(printer.network(p['device']) == net for p in known) and printer.reachable(manual):
+            self.remember(self.net_entry(net[0], net[1]))
+        now = time.monotonic()
+        for p in known:
+            ok = printer.reachable(p['device'])
+            with self.net_lock:
+                cur = self.net_printers.get(p['uid'])
+                if not cur:
+                    continue
+                cur['connected'] = ok
+                if ok:
+                    cur['seen_at'] = now
+                elif now - cur['seen_at'] > NET_FORGET_S and printer.network(cur['device']) != net:
+                    del self.net_printers[p['uid']]
 
     def start_wake(self):
         """De wekker aanzetten zodra er een printer is (WAKE_PORT in de config, 0 = uit); blijft daarna aan"""
@@ -933,7 +1052,11 @@ class Agent:
                 pass
 
     def print_job(self, raw):
-        """Een bon uit WebKiosk.print({ id, document, width_mm }): tekenen, printen en het antwoord aan de pagina"""
+        """
+        Een bon uit WebKiosk.print({ id, document, width_mm, printer? { uid, device, lang, cut } }): tekenen, printen en
+        het antwoord aan de pagina. printer: op welke printer (uid uit printers_now) en hoe; zonder (een oudere EventVOX)
+        de printer uit de config of /dev/usb/lp0.
+        """
         try:
             job = json.loads(raw)
             jid = job['id']
@@ -958,6 +1081,12 @@ class Agent:
             if error:
                 self.log.add('Bon niet geprint: ' + error)
             self.print_error = error
+            target = job.get('printer') if isinstance(job.get('printer'), dict) else {}
+            if isinstance(target.get('uid'), str):
+                if error:
+                    self.print_errors[target['uid'][:120]] = error
+                else:
+                    self.print_errors.pop(target['uid'], None)
         self.push(True)
         page = self.page
         if page and page.alive:
@@ -973,18 +1102,18 @@ class Agent:
         if not isinstance(doc, str) or not doc.strip() or len(doc) > 2 * 1024 * 1024:
             raise PrintProblem('Ongeldige bon')
         width = job.get('width_mm') if job.get('width_mm') in (58, 80) else 80
-        dev = printer.device_path(self.cfg)
+        dev, lang, cut = self.target(job.get('printer'))
         net = printer.network(dev)
-        if not self.printer_there(fresh=True):
+        if not (printer.reachable(dev) if net else os.path.exists(dev)):
             raise PrintProblem('Netwerkprinter niet bereikbaar' if net else 'Geen printer aangesloten')
         problem = printer.status_error(dev)
         if problem:
             raise PrintProblem(problem)
         dots = printer.dots_for(width, self.cfg)
         bits, height, cuts = self.render(doc, width, dots)
-        make = printer.raster if printer.language(self.cfg, dev, SYSFS) == 'star' else printer.escpos
+        make = printer.raster if (lang or printer.language(self.cfg, dev, SYSFS)) == 'star' else printer.escpos
         try:
-            printer.write(dev, make(bits, dots // 8, height, cuts, printer.cut_mode(self.cfg)))
+            printer.write(dev, make(bits, dots // 8, height, cuts, cut or printer.cut_mode(self.cfg)))
         except TimeoutError:
             raise PrintProblem('Printer reageert niet') from None
         except PermissionError:
@@ -994,6 +1123,24 @@ class Agent:
                 raise PrintProblem('Netwerkprinter niet bereikbaar') from None
             raise
         return height
+
+    def target(self, want):
+        """
+        (apparaat, taal of None, snijmodus of None) voor een bon. want: { uid, lang, cut } uit EventVOX; alleen een
+        printer die deze Pi zelf kent (het apparaat komt nooit uit EventVOX). Zonder want: de printer uit de config.
+        """
+        if not isinstance(want, dict) or not isinstance(want.get('uid'), str):
+            return printer.device_path(self.cfg), None, None
+        if want['uid'].startswith('legacy:'):
+            # De printer van vóór 0.0.25 (één printer per Pi): de eerste die hij ziet, anders de config
+            ready = [x for x in self.printers_now() if x['connected']]
+            dev = ready[0]['device'] if ready else printer.device_path(self.cfg)
+            return dev, (want.get('lang') if want.get('lang') in printer.LANGS else None), printer.CUTS.get(want.get('cut'))
+        p = next((x for x in self.printers_now() if x['uid'] == want['uid']), None)
+        if not p:
+            raise PrintProblem('Deze Pi ziet de printer niet (meer)')
+        lang = want.get('lang') if want.get('lang') in printer.LANGS else None
+        return p['device'], lang, printer.CUTS.get(want.get('cut'))
 
     def render(self, doc, width_mm, dots):
         """
@@ -1266,6 +1413,7 @@ class Agent:
     def run(self):
         self.log.add('EventVOX-Pi ' + self.version + ' gestart')
         threading.Thread(target=self.nfc_loop, daemon=True).start()
+        threading.Thread(target=self.printer_loop, daemon=True).start()
         while True:
             try:
                 self.connect()

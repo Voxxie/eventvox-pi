@@ -51,8 +51,13 @@
 - Een bonprinter via USB is van de kiosk-gebruiker (udev-regel `70-eventvox-pi-printer.rules` en de groep `lp`), zodat
   de agent erop print. De agent tekent elke bon in een tabblad op de achtergrond van Chromium (zonder scripts en zonder
   netwerk, in de printweergave), zet hem om naar 1 bit per punt en stuurt hem in Star Graphic Mode (raster) of als
-  ESC/POS-afbeelding (`GS v 0`) naar `/dev/usb/lp0`, of naar een netwerkprinter (poort 9100) (`printer.py`). Star of
-  ESC/POS: `PRINTER_LANG`, anders via USB de fabrikant (Star: 0519) Met een printer aangesloten luistert de agent op het lokale netwerk op poort 8787
+  ESC/POS-afbeelding (`GS v 0`) naar de printer die EventVOX bij de bon noemt (`/dev/usb/lpN`, of een netwerkprinter
+  op poort 9100) (`printer.py`). Star of ESC/POS: wat in EventVOX gekozen is, anders `PRINTER_LANG`, anders via USB de
+  fabrikant (Star: 0519). De agent meldt alle printers die hij vindt (`getStatus().printers`): USB via sysfs (uid op
+  fabrikant, product en serienummer), en op het netwerk (alleen met de kiosk-instelling `printer_scan`, standaard uit):
+  meteen en daarna elke 10 minuten de /24 van de Pi op poort 9100 (een verbinding
+  openen en meteen sluiten, niets sturen), het MAC-adres uit de ARP-tabel, het model uit de titel van de webpagina van de
+  printer; gevonden printers elke 20 s nagaan. Met een printer aangesloten luistert de agent op het lokale netwerk op poort 8787
   (`WAKE_PORT` in `/etc/eventvox-pi/config`, 0 = uit) naar `/wake`: een kassa wekt zo de scanterminal, die dan meteen
   de bonnen ophaalt. Meer kan die poort niet (geen bon, geen gegevens, hoogstens een paar keer per seconde); de Pi meldt
   zijn adres (alleen een privé-adres) aan EventVOX
