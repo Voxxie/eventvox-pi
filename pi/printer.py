@@ -10,7 +10,9 @@ bij een netwerkprinter ESC/POS. Een netwerkprinter: PRINTER_DEVICE=192.168.1.60 
 De printer krijgt geen tekst, alleen afbeeldingen. Star Graphic Mode (raster), regel voor regel 1 bit per punt, 203 dpi
 (8 punten per mm), 576 punten breed op papier van 80 mm (72 mm bedrukbaar). Tussen de tickets (.own in de bon, een
 eigen pagina per ticket) snijdt hij (ESC FF NUL met FF-modus snijden), aan het eind ook (EOT-modus). ESC/POS: dezelfde
-regels als afbeelding (GS v 0) en snijden met GS V.
+regels als afbeelding (GS v 0) en snijden met GS V. De kassalade (drawer()) gaat vóór de bon open: Star BEL, ESC/POS
+ESC p 0. Hoe de printer ervoor staat (Papier op, Klep open): USB via usblp (status_error), netwerk met net_status()
+(ESC/POS DLE EOT, Star ESC ACK SOH).
 
 Alleen de standaardbibliotheek van Python 3. Getest zonder printer (tests/agent.test.mjs: de bytes in een bestand;
 tests/printer.test.py: ESC/POS en een nagebootste netwerkprinter); op een echte printer nog na te kijken: de snijmodus
@@ -22,6 +24,7 @@ import re
 import socket
 import struct
 import threading
+import time
 
 ESC = b'\x1b'
 # Punten per regel per papierbreedte (8 per mm); 58 mm: veilig smal, in te stellen in de config
@@ -395,3 +398,110 @@ def http_title(host, port=80, timeout=2):
 
 def net_uid(host, mac):
     return 'net:' + (mac if mac else _safe(host.lower(), 100))
+
+
+# --- kassalade en status over het netwerk ---
+
+# De kassalade aan de printer (de aansluiting "DK"/"drawer kick"): Star: BEL (extern apparaat 1); ESC/POS: ESC p 0 met
+# een puls van 50 ms aan en 500 ms uit (25 en 250 keer 2 ms). Vóór de bon gestuurd: de lade gaat open terwijl hij print.
+DRAWER = {'star': b'\x07', 'escpos': ESC + b'p\x00\x19\xfa'}
+STATUS_READ_S = 1.5
+
+
+def drawer(lang):
+    """De bytes die de kassalade openen ('star' of 'escpos')"""
+    return DRAWER['star' if lang == 'star' else 'escpos']
+
+
+def escpos_status(printer_st, offline_st, paper_st):
+    """
+    Wat ESC/POS antwoordt op DLE EOT 1, 2 en 4 (één byte elk; bits 1 en 4 altijd 1, 0 en 7 altijd 0): 'Papier op',
+    'Klep open', 'Printer staat offline', 'Printer meldt een fout', None (goed), of False (geen geldig antwoord)
+    """
+    if any(b is None or b & 0x93 != 0x12 for b in (printer_st, offline_st, paper_st)):
+        return False
+    if paper_st & 0x60 or offline_st & 0x20:
+        return 'Papier op'
+    if offline_st & 0x04:
+        return 'Klep open'
+    if offline_st & 0x40:
+        return 'Printer meldt een fout'
+    if printer_st & 0x08:
+        return 'Printer staat offline'
+    return None
+
+
+def star_status(asb):
+    """
+    De automatische status van Star (ASB, antwoord op ESC ACK SOH): byte 1 de lengte (bit 0 is 1, bits 4 en 7 zijn 0),
+    byte 3 klep open (bit 5) en offline (bit 3), byte 4 fouten, byte 6 papier op (bit 3). Zoals escpos_status.
+    """
+    if not asb or asb[0] & 0x91 != 0x01:
+        return False
+    size = ((asb[0] >> 2) & 0x08) | ((asb[0] >> 1) & 0x07)
+    if size < 6 or len(asb) < size:
+        return False
+    if asb[5] & 0x08:
+        return 'Papier op'
+    if asb[2] & 0x20:
+        return 'Klep open'
+    if asb[3] & 0x68:
+        return 'Printer meldt een fout'
+    if asb[2] & 0x08:
+        return 'Printer staat offline'
+    return None
+
+
+def _recv(sock, n, deadline):
+    out = b''
+    while len(out) < n:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        sock.settimeout(left)
+        try:
+            chunk = sock.recv(n - len(out))
+        except (socket.timeout, OSError):
+            break
+        if not chunk:
+            break
+        out += chunk
+    return out
+
+
+def net_status(dev, lang, timeout=STATUS_READ_S):
+    """
+    Een netwerkprinter vragen hoe hij ervoor staat (over dezelfde poort als printen): (bereikbaar, fout of None).
+    ESC/POS: DLE EOT 1, 2, 4 (realtime, ook midden in een bon). Star: ESC ACK SOH (ASB). Geeft de printer geen geldig
+    antwoord (een printer die het niet kent), dan alleen of hij bereikbaar is.
+    """
+    net = network(dev)
+    if not net:
+        return os.path.exists(dev), None
+    try:
+        sock = socket.create_connection(net, timeout=timeout)
+    except OSError:
+        return False, None
+    try:
+        deadline = time.monotonic() + timeout
+        if lang == 'star':
+            sock.sendall(ESC + b'\x06\x01')
+            head = _recv(sock, 1, deadline)
+            if not head:
+                return True, None
+            size = ((head[0] >> 2) & 0x08) | ((head[0] >> 1) & 0x07)
+            got = star_status(head + _recv(sock, max(0, size - 1), deadline))
+        else:
+            answers = []
+            for n in (1, 2, 4):
+                sock.sendall(b'\x10\x04' + bytes([n]))
+                b = _recv(sock, 1, deadline)
+                answers.append(b[0] if b else None)
+                if not b:
+                    break
+            got = escpos_status(*(answers + [None] * (3 - len(answers))))
+        return True, (None if got is False else got)
+    except OSError:
+        return True, None
+    finally:
+        sock.close()

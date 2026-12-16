@@ -539,10 +539,22 @@ test('every printer the Pi finds is reported (USB by serial number, the network 
     const usb = await until(async () => (await status(page)).printers?.find((p) => p.kind === 'usb' && p.connected));
     assert.deepEqual(usb, { uid: 'usb:0519:0003:STAR1234x', kind: 'usb', model: 'Star TSP143IIIU', device: lp, connected: true });
 
-    // A network printer (ESC/POS on port 9100) turns up (the checks only connect: those bring no bytes). Not searched for
-    // until EventVOX turns printer_scan on for this terminal; then found by the scan, its MAC address from the ARP table
+    // A network printer (ESC/POS on port 9100) turns up. Not searched for until EventVOX turns printer_scan on for this
+    // terminal; then found by the scan, its MAC address from the ARP table. The Pi asks it how it is (DLE EOT 1, 2, 4):
+    // it answers like an Epson (paper out when paperOut); those connections are no bon
     const got = [];
-    const net = createNetServer((c) => { const parts = []; c.on('data', (d) => parts.push(d)); c.on('end', () => { if (parts.length) got.push(Buffer.concat(parts)); }); c.on('error', () => {}); });
+    let paperOut = false;
+    const net = createNetServer((c) => {
+        const parts = [];
+        let asking = null;
+        c.on('data', (d) => {
+            if (asking === null) asking = d[0] === 0x10 && d[1] === 0x04;
+            if (!asking) return parts.push(d);
+            for (let i = 0; i + 2 < d.length; i += 3) c.write(Buffer.from([d[i + 2] === 4 && paperOut ? 0x72 : 0x12]));
+        });
+        c.on('end', () => { if (parts.length) got.push(Buffer.concat(parts)); });
+        c.on('error', () => {});
+    });
     await new Promise((r) => net.listen(NETP, '127.0.0.1', r));
     await wait(2500);
     assert.ok(!(await status(page)).printers.some((p) => p.kind === 'network'), 'no searching by default');
@@ -557,10 +569,33 @@ test('every printer the Pi finds is reported (USB by serial number, the network 
     const pos = parseEscpos(got[0]);
     assert.ok(pos.init && pos.cuts.length === 2, 'ESC/POS, cut per ticket');
     assert.equal(pos.cutEnd, 'A', 'full cut at the end');
+    // The cash drawer: alone (ESC p 0, 50/500 ms), and before a bon; the Pi tells EventVOX it can (printer.drawer)
+    assert.equal((await status(page)).printer.drawer, true, 'the Pi can open a cash drawer');
+    assert.deepEqual(await printBon(page, { id: 'job-d1', document: null, drawer: true, width_mm: 80, printer: { uid: np.uid, lang: 'escpos', cut: 'full' } }), { id: 'job-d1', ok: true });
+    await until(() => got.length === 2);
+    assert.deepEqual([...got[1]], [0x1b, 0x70, 0x00, 0x19, 0xfa], 'only the drawer kick');
+    assert.deepEqual(await printBon(page, { id: 'job-d2', document: BON(base), drawer: true, width_mm: 80, printer: { uid: np.uid, lang: 'escpos', cut: 'full' } }), { id: 'job-d2', ok: true });
+    await until(() => got.length === 3);
+    assert.deepEqual([...got[2].subarray(0, 5)], [0x1b, 0x70, 0x00, 0x19, 0xfa], 'the drawer first');
+    assert.ok(parseEscpos(got[2].subarray(5)).init, 'then the bon');
+    assert.deepEqual(await printBon(page, { id: 'job-d3', document: null, width_mm: 80, printer: { uid: np.uid, lang: 'escpos' } }),
+        { id: 'job-d3', ok: false, error: 'Ongeldige bon' }, 'no document without the drawer');
+    got.length = 1;
+    // Paper out: the printer says so when asked, without a bon; the kassa hears it through EventVOX
+    paperOut = true;
+    await until(async () => (await status(page)).printers?.find((p) => p.uid === np.uid)?.error === 'Papier op', 10000);
+    assert.equal((await status(page)).printers.find((p) => p.uid === np.uid).connected, true, 'still connected');
+    assert.match(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Netwerkprinter meldt: Papier op/);
+    paperOut = false;
+    await until(async () => !(await status(page)).printers?.find((p) => p.uid === np.uid)?.error, 10000);
     rmSync(lp);
     writeFileSync(lp, '');
     assert.deepEqual(await printBon(page, { id: 'job-n2', document: BON(base), width_mm: 80, printer: { uid: usb.uid, lang: 'star', cut: 'none' } }), { id: 'job-n2', ok: true });
     assert.deepEqual(parseStar(readFileSync(lp)).header, ['R', 'A', 'P0', 'F0', 'E0'], 'Star, no cutting');
+    rmSync(lp);
+    writeFileSync(lp, '');
+    assert.deepEqual(await printBon(page, { id: 'job-d4', drawer: true, width_mm: 80, printer: { uid: usb.uid, lang: 'star' } }), { id: 'job-d4', ok: true });
+    assert.deepEqual([...readFileSync(lp)], [0x07], 'Star: BEL opens the drawer');
     assert.equal(got.length, 1, 'nothing more on the network printer');
     // A printer this Pi does not know: never a device EventVOX names
     assert.deepEqual(await printBon(page, { id: 'job-n3', document: BON(base), width_mm: 80, printer: { uid: 'net:aa:aa:aa:aa:aa:aa', device: '/etc/passwd' } }),

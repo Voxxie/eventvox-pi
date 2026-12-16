@@ -58,7 +58,13 @@ die de printer ziet, zonder printvenster, en meerdere kassa's printen op dezelfd
   vinden*): kies **Toestaan**. Safari, Firefox of een gastnetwerk dat toestellen van elkaar scheidt: dan print hij
   gewoon binnen 3 seconden. Het adres van de Pi hoeft niet vast te staan; de Pi meldt het zelf aan EventVOX.
 - Bij *Bonprinters* en op de terminalpagina in EventVOX staan de printers: het model, welke Pi's ze zien, en of ze
-  bereikbaar zijn (of de laatste fout, zoals *Papier op*). De kassa meldt een bon die niet geprint is.
+  bereikbaar zijn. De Pi vraagt de printer elke 20 seconden hoe hij ervoor staat, ook zonder bon: *Papier op* of *Klep
+  open* zie je dan meteen in EventVOX en op de kassa. De kassa meldt een bon die niet geprint is.
+- **Proefbon**: bij *Bonprinters* in EventVOX print **Proefbon** een korte bon met de naam van de printer, via welke Pi
+  en de tijd. Zo zie je of alles werkt zonder een verkoop.
+- **Kassalade**: hangt de geldla aan de printer (de aansluiting *DK* of *Drawer*), zet dan bij de printer in EventVOX
+  **Kassalade** aan. De lade gaat open bij een contante betaling (ook zonder bon) en met de knop **Lade** op de kassa.
+  Star: het commando BEL; ESC/POS: `ESC p` (lade 1). Vanaf EventVOX-Pi 0.0.26.
 - Valt een Pi uit terwijl hij een bon print, dan meldt de kassa dat de bon niet geprint is; die bon wordt niet vanzelf
   nog eens geprint (zo komt er nooit een dubbele bon).
 - Een bon die niet binnen 10 minuten is opgehaald (Pi uit, geen netwerk) wordt nooit meer geprint: de kassa ziet dat.
@@ -85,8 +91,9 @@ PRINTER_DEVICE=192.168.1.60
 
 De Pi print dan via poort 9100 (een andere poort: `192.168.1.60:9101`). Geef de printer een vast adres (in de router of
 op de printer zelf). Een Star op het netwerk: kies bij die printer in EventVOX de printertaal *Star* (over het netwerk
-kan de Pi het merk niet zien; anders gebruikt hij ESC/POS). Bij een netwerkprinter ziet EventVOX alleen of hij
-bereikbaar is, geen *Papier op*.
+kan de Pi het merk niet zien; anders gebruikt hij ESC/POS). Ook *Papier op* en *Klep open* vraagt de Pi in die taal
+(ESC/POS: `DLE EOT`; Star: de automatische status). Antwoordt de printer daar niet op, dan ziet EventVOX alleen of
+hij bereikbaar is.
 
 Herkent de Pi het merk via USB verkeerd, kies dan de printertaal in EventVOX. (Oudere manier, voor alle printers van
 die Pi: `PRINTER_LANG=star` of `PRINTER_LANG=escpos` in de config; wat in EventVOX gekozen is, gaat voor.)

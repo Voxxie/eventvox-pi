@@ -177,3 +177,54 @@ check(printer.http_title('127.0.0.1', web.getsockname()[1]) == 'Star TSP143IIILA
 web.close()
 check(printer.http_title('127.0.0.1', 1, timeout=0.5) is None, 'geen webpagina: geen model')
 check(printer.CUTS == {'partial': '13', 'full': '9', 'none': '0'}, 'snijden uit EventVOX')
+
+# --- kassalade en status ---
+check(printer.drawer('star') == b'\x07', 'Star: BEL opent de lade')
+check(printer.drawer('escpos') == b'\x1bp\x00\x19\xfa', 'ESC/POS: ESC p 0, 50 en 500 ms')
+check(printer.drawer(None) == printer.drawer('escpos'), 'onbekend: ESC/POS')
+check(printer.escpos_status(0x12, 0x12, 0x12) is None, 'ESC/POS: alles goed')
+check(printer.escpos_status(0x12, 0x12, 0x72) == 'Papier op', 'ESC/POS: papier op (DLE EOT 4)')
+check(printer.escpos_status(0x12, 0x16, 0x12) == 'Klep open', 'ESC/POS: klep open (DLE EOT 2)')
+check(printer.escpos_status(0x1a, 0x12, 0x12) == 'Printer staat offline', 'ESC/POS: offline (DLE EOT 1)')
+check(printer.escpos_status(0x12, 0x52, 0x12) == 'Printer meldt een fout', 'ESC/POS: fout')
+check(printer.escpos_status(0x41, 0x12, 0x12) is False and printer.escpos_status(0x12, None, None) is False, 'ESC/POS: geen geldig antwoord')
+asb = bytearray([0x23, 0x86, 0, 0, 0, 0, 0, 0, 0])   # 9 bytes
+check(printer.star_status(bytes(asb)) is None, 'Star: alles goed')
+asb[5] = 0x08
+check(printer.star_status(bytes(asb)) == 'Papier op', 'Star: papier op')
+asb[5] = 0
+asb[2] = 0x20
+check(printer.star_status(bytes(asb)) == 'Klep open', 'Star: klep open')
+check(printer.star_status(b'\x23\x86\x00') is False and printer.star_status(b'Hello') is False and printer.star_status(b'') is False, 'Star: geen geldig antwoord')
+
+status_srv = socket.socket()
+status_srv.bind(('127.0.0.1', 0))
+status_srv.listen(5)
+status_port = status_srv.getsockname()[1]
+answers = {'escpos': lambda q: bytes([0x72 if q[2] == 4 else 0x12]), 'star': lambda q: bytes([0x23, 0x86, 0x20, 0, 0, 0, 0, 0, 0]), 'stil': lambda q: b''}
+mode = {'now': 'escpos'}
+
+
+def serve_status():
+    while True:
+        try:
+            c, _ = status_srv.accept()
+        except OSError:
+            return
+        while True:
+            q = c.recv(16)
+            if not q:
+                break
+            c.sendall(answers[mode['now']](q))
+        c.close()
+
+
+threading.Thread(target=serve_status, daemon=True).start()
+dev = f'127.0.0.1:{status_port}'
+check(printer.net_status(dev, 'escpos') == (True, 'Papier op'), 'netwerk ESC/POS: papier op')
+mode['now'] = 'star'
+check(printer.net_status(dev, 'star') == (True, 'Klep open'), 'netwerk Star (ASB): klep open')
+mode['now'] = 'stil'
+check(printer.net_status(dev, 'escpos', timeout=0.3) == (True, None), 'geen antwoord: alleen bereikbaar')
+status_srv.close()
+check(printer.net_status('127.0.0.1:1', 'escpos', timeout=0.3) == (False, None), 'niet bereikbaar')
