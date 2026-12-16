@@ -66,7 +66,7 @@ before(async () => {
             // De bonprinter: een bestand in plaats van /dev/usb/lp0 (er pas als de test hem "aansluit")
             EVX_PI_PRINTER: join(stateDir, 'lp0'), EVX_PI_PRINTER_DIR: stateDir, EVX_PI_WAKE_PORT: String(WAKE), EVX_PI_SYSFS: join(stateDir, 'sys'),
             // Netwerkprinters zoeken: alleen 127.0.0.1 op NETP, vaak (in het echt de /24 op 9100, elke 10 minuten); het MAC-adres uit een eigen ARP-tabel
-            EVX_PI_SCAN_HOSTS: '127.0.0.1', EVX_PI_SCAN_PORT: String(NETP), EVX_PI_SCAN_EVERY: '1', EVX_PI_NET_CHECK: '0.5', EVX_PI_ARP: join(stateDir, 'arp'),
+            EVX_PI_SCAN_HOSTS: '127.0.0.1', EVX_PI_SCAN_PORT: String(NETP), EVX_PI_SCAN_EVERY: '1', EVX_PI_NET_CHECK: '0.5', EVX_PI_NOT_RECEIPT: '1', EVX_PI_ARP: join(stateDir, 'arp'),
             EVX_PI_RPI_CONNECT: fileURLToPath(new URL('./fake-rpi-connect', import.meta.url)), FAKE_RPIC: join(stateDir, 'rpic'),
             EVX_PI_PAGE_MATCH: '^http://127\\.0\\.0\\.1:\\d+/scanterminal' },
     });
@@ -555,10 +555,19 @@ test('every printer the Pi finds is reported (USB by serial number, the network 
         c.on('end', () => { if (parts.length) got.push(Buffer.concat(parts)); });
         c.on('error', () => {});
     });
-    await new Promise((r) => net.listen(NETP, '127.0.0.1', r));
+    // First an office printer on the same port: it takes the connection but does not answer the status question.
+    // Never reported (a bon would be pages of nonsense), and it gets no bytes but status questions
+    const office = [];
+    const officeSrv = createNetServer((c) => { c.on('data', (d) => office.push(d)); c.on('error', () => {}); });
+    await new Promise((r) => officeSrv.listen(NETP, '127.0.0.1', r));
     await wait(2500);
     assert.ok(!(await status(page)).printers.some((p) => p.kind === 'network'), 'no searching by default');
     await page.evaluate(() => window.WebKiosk.applySettings(JSON.stringify({ version: 50, values: { printer_scan: true } })));
+    await until(() => /Geen bonprinter op 127\.0\.0\.1/.test(readFileSync(join(stateDir, 'log.txt'), 'utf8')), 10000);
+    assert.ok(!(await status(page)).printers.some((p) => p.kind === 'network'), 'an office printer is no bon printer');
+    assert.ok(office.every((d) => [[0x10, 0x04, 0x01], [0x1b, 0x06, 0x01]].some((q) => Buffer.from(q).equals(d))), 'only status questions');
+    await new Promise((r) => officeSrv.close(r));
+    await new Promise((r) => net.listen(NETP, '127.0.0.1', r));
     const np = await until(async () => (await status(page)).printers?.find((p) => p.kind === 'network'), 10000);
     assert.deepEqual(np, { uid: 'net:00:11:62:aa:bb:cc', kind: 'network', model: `Netwerkprinter 127.0.0.1:${NETP}`, address: '127.0.0.1', device: `127.0.0.1:${NETP}`, connected: true });
     assert.match(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Netwerkprinter gevonden/);

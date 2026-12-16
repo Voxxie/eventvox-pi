@@ -211,11 +211,14 @@ def serve_status():
             c, _ = status_srv.accept()
         except OSError:
             return
-        while True:
-            q = c.recv(16)
-            if not q:
-                break
-            c.sendall(answers[mode['now']](q))
+        try:
+            while True:
+                q = c.recv(16)
+                if not q:
+                    break
+                c.sendall(answers[mode['now']](q))
+        except OSError:
+            pass   # de Pi sloot de verbinding (zoeken: geen bonprinter)
         c.close()
 
 
@@ -226,5 +229,21 @@ mode['now'] = 'star'
 check(printer.net_status(dev, 'star') == (True, 'Klep open'), 'netwerk Star (ASB): klep open')
 mode['now'] = 'stil'
 check(printer.net_status(dev, 'escpos', timeout=0.3) == (True, None), 'geen antwoord: alleen bereikbaar')
+# Bonprinter of niet (netwerk zoeken): een geldig antwoord op de statusvraag
+mode['now'] = 'escpos'
+check(printer.identify('127.0.0.1', status_port) == 'escpos', 'zoeken: ESC/POS antwoordt op DLE EOT 1')
+answers['star-only'] = lambda q: answers['star'](q) if q.startswith(b'\x1b\x06\x01') else b''
+mode['now'] = 'star-only'
+check(printer.identify('127.0.0.1', status_port, timeout=0.3) == 'star', 'zoeken: Star antwoordt op ESC ACK SOH')
+mode['now'] = 'stil'
+check(printer.identify('127.0.0.1', status_port, timeout=0.3) is None, 'zoeken: geen antwoord is geen bonprinter')
+answers['kantoor'] = lambda q: b'@PJL INFO STATUS\r\n'
+mode['now'] = 'kantoor'
+check(printer.identify('127.0.0.1', status_port, timeout=0.3) is None, 'zoeken: een ander antwoord is geen bonprinter')
+check(printer.identify('127.0.0.1', 1, timeout=0.3) is None, 'zoeken: niet bereikbaar')
+for t in ('Star Micronics TSP143IIILAN', 'EPSON TM-m30III', 'TM-T20III', 'BIXOLON SRP-350plusIII', 'Xprinter XP-Q80'):
+    check(printer.receipt_title(t), f'webpagina van een bonprinter: {t}')
+for t in ('HP LaserJet Pro M404', 'EPSON WF-3820 Series', 'Brother MFC-L2710DW', 'Canon iR-ADV C3530', None, ''):
+    check(not printer.receipt_title(t), f'webpagina van een kantoorprinter: {t!r}')
 status_srv.close()
 check(printer.net_status('127.0.0.1:1', 'escpos', timeout=0.3) == (False, None), 'niet bereikbaar')

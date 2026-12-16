@@ -81,6 +81,7 @@ SCAN_EVERY_S = float(os.environ.get('EVX_PI_SCAN_EVERY') or 600)
 NET_CHECK_S = float(os.environ.get('EVX_PI_NET_CHECK') or 20)
 NET_FORGET_S = 3600
 MAX_PRINTERS = 16
+NOT_RECEIPT_S = float(os.environ.get('EVX_PI_NOT_RECEIPT') or 3600)   # geen bonprinter: een uur niet opnieuw vragen
 PRINTER_DIR = os.environ.get('EVX_PI_PRINTER_DIR', '/dev/usb')
 ARP = os.environ.get('EVX_PI_ARP', '/proc/net/arp')
 LAN_NETS = [ipaddress.IPv4Network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]   # RFC 1918
@@ -515,6 +516,8 @@ class Agent:
         self.print_errors = {}    # uid -> de fout van de laatste bon op die printer
         self.status_errors = {}   # uid -> wat de printer zelf meldt (Papier op, Klep open), elke NET_CHECK_S gevraagd
         self.langs = {}           # uid -> de taal uit EventVOX (de laatste bon), voor de statusvraag
+        self.net_langs = {}       # uid -> de taal die een gevonden netwerkprinter zelf liet zien (identify)
+        self.not_receipt = {}     # adres -> wanneer het geen bonprinter bleek (een uur niet opnieuw vragen)
 
     def save(self):
         write_json('state.json', self.state)
@@ -1006,12 +1009,43 @@ class Agent:
         hosts_env = os.environ.get('EVX_PI_SCAN_HOSTS')
         hosts = [h.strip() for h in hosts_env.split(',') if h.strip()] if hosts_env else printer.lan_hosts(lan_ip())
         port = int(os.environ.get('EVX_PI_SCAN_PORT') or printer.NET_PORT)
-        for host in printer.scan(hosts, port)[:MAX_PRINTERS]:
-            self.remember(self.net_entry(host, port))
+        with self.net_lock:
+            known = {p['address'] for p in self.net_printers.values()}
+        found = 0
+        for host in printer.scan(hosts, port):
+            if found >= MAX_PRINTERS:
+                break
+            if host in known:
+                self.remember(self.net_entry(host, port))
+                found += 1
+                continue
+            if time.monotonic() - self.not_receipt.get(host, -NOT_RECEIPT_S) < NOT_RECEIPT_S:
+                continue
+            # Alleen een bonprinter: hij beantwoordt de statusvraag, of zijn webpagina noemt een bonprinter. Een
+            # kantoorprinter op 9100 zou van een bon pagina's onzin printen.
+            lang = printer.identify(host, port)
+            if not lang and not printer.receipt_title(printer.http_title(host)):
+                if host not in self.not_receipt:
+                    self.log.add(f'Geen bonprinter op {host}:{port} (genegeerd)')
+                self.not_receipt[host] = time.monotonic()
+                continue
+            self.not_receipt.pop(host, None)
+            entry = self.net_entry(host, port)
+            if lang:
+                self.net_langs[entry['uid']] = lang
+            self.remember(entry)
+            found += 1
 
     def lang_for(self, uid, dev):
         """De taal van een printer: uit EventVOX (de laatste bon), anders zoals bij printen (config, USB-fabrikant, ESC/POS)"""
-        return self.langs.get(uid) or printer.language(self.cfg, dev, SYSFS)
+        if uid in self.langs:
+            return self.langs[uid]
+        return (None if self.cfg_lang() else self.net_langs.get(uid)) or printer.language(self.cfg, dev, SYSFS)
+
+    def cfg_lang(self):
+        """De taal uit de config (PRINTER_LANG), of None: die gaat voor wat een netwerkprinter zelf liet zien"""
+        chosen = (os.environ.get('EVX_PI_PRINTER_LANG') or self.cfg.get('PRINTER_LANG') or '').strip().lower()
+        return chosen if chosen in printer.LANGS else None
 
     def check_usb_status(self):
         """Wat de USB-printers zelf melden (usblp): Papier op, offline; ook zonder bon, zodat de kassa het meteen ziet"""
@@ -1197,6 +1231,8 @@ class Agent:
         if not p:
             raise PrintProblem('Deze Pi ziet de printer niet (meer)')
         lang = want.get('lang') if want.get('lang') in printer.LANGS else None
+        if lang is None and not self.cfg_lang():
+            lang = self.net_langs.get(p['uid'])   # wat de netwerkprinter zelf liet zien (Star of ESC/POS)
         return p['device'], lang, printer.CUTS.get(want.get('cut'))
 
     def render(self, doc, width_mm, dots):
