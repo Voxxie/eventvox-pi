@@ -81,7 +81,8 @@ Een printer via USB moet op Linux als `/dev/usb/lp0` verschijnen (USB *Printer C
 Class* staat niet). Zie je hem niet in EventVOX als aangesloten, kijk dan bij [problemen](problemen.md).
 
 **Een printer op het netwerk** (bijvoorbeeld een TSP143IIILAN of een TM-T20III met netwerkaansluiting) vindt de Pi
-vanzelf als hij in hetzelfde netwerk staat en *Netwerkprinters zoeken* aan staat. Zonder zoeken, of in een ander netwerk
+vanzelf als hij in hetzelfde netwerk staat en *Netwerkprinters zoeken* aan staat. Een kantoorprinter (laser of inkjet)
+in hetzelfde netwerk slaat hij over: alleen een printer die als bonprinter antwoordt komt bij *Bonprinters*. Zonder zoeken, of in een ander netwerk
 (achter een router), zet je zijn adres in
 `/etc/eventvox-pi/config` (via SSH) en herstart de Pi (*Pi herstarten*):
 

@@ -31,7 +31,7 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    ook wat de printer zelf meldt, elke 20 s gevraagd: USB via usblp, netwerk ESC/POS `DLE EOT 1/2/4`, Star `ESC ACK SOH`
    (ASB), niet tijdens een bon; een ongeldige opdracht is geen printerfout): USB op
    `usb:<vid>:<pid>:<serienummer>` (anders `usbport:<serienummer Pi>:<poort>`), netwerk op `net:<MAC>` (alleen met de instelling
-   `printer_scan` uit EventVOX, standaard uit: de /24 meteen en elke 10 minuten op 9100 afzoeken; `PRINTER_SCAN=1|0` in de
+   `printer_scan` uit EventVOX, standaard uit: de /24 meteen en elke 10 minuten op 9100 afzoeken, alleen wat als bonprinter antwoordt (`identify()`: ESC/POS `DLE EOT 1` of Star ASB, anders `receipt_title()` van de webpagina; nooit een kantoorprinter, die zou onzin printen); `PRINTER_SCAN=1|0` in de
    config gaat voor; `PRINTER_DEVICE=host[:poort]` werkt altijd, ook achter een router);
    `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port?, drawer: true }` (drawer: deze Pi kan de lade openen, dan geeft EventVOX ook een opdracht zonder bon) (backend
    `KioskDevices::kioskStatus`). Wekker: met een printer luistert de agent op het LAN (poort 8787, `WAKE_PORT`, 0 = uit)

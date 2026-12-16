@@ -469,6 +469,47 @@ def _recv(sock, n, deadline):
     return out
 
 
+# Merken en typen van bonprinters in de titel van hun webpagina: voor een bonprinter die de statusvraag niet beantwoordt
+RECEIPT_TITLE = re.compile(r'star micronics|\btsp ?\d|\btm-?[a-z]?\d|bixolon|\bsrp-|citizen|\bct-[se]\d|sewoo|xprinter|rongta'
+                           r'|\bhprt\b|posiflex|bonprinter|receipt|thermal', re.I)
+
+
+def receipt_title(title):
+    """Lijkt de titel van een webpagina op die van een bonprinter (niet een kantoorprinter)?"""
+    return bool(title and RECEIPT_TITLE.search(title))
+
+
+def identify(host, port=NET_PORT, timeout=STATUS_READ_S):
+    """
+    Is wat op host:port een verbinding aanneemt een bonprinter? 'escpos' als hij een geldig antwoord geeft op DLE EOT 1,
+    'star' op ESC ACK SOH (ASB), anders None (een kantoorprinter of iets anders op 9100: die krijgt nooit een bon,
+    het zouden pagina's onzin worden). Alleen statusvragen, nooit iets dat print.
+    """
+    for lang, ask in (('escpos', b'\x10\x04\x01'), ('star', ESC + b'\x06\x01')):
+        try:
+            sock = socket.create_connection((host, port), timeout=timeout)
+        except OSError:
+            return None
+        try:
+            deadline = time.monotonic() + timeout
+            sock.sendall(ask)
+            head = _recv(sock, 1, deadline)
+            if not head:
+                continue
+            if lang == 'escpos':
+                if head[0] & 0x93 == 0x12:
+                    return 'escpos'
+                continue
+            size = ((head[0] >> 2) & 0x08) | ((head[0] >> 1) & 0x07)
+            if star_status(head + _recv(sock, max(0, size - 1), deadline)) is not False:
+                return 'star'
+        except OSError:
+            continue
+        finally:
+            sock.close()
+    return None
+
+
 def net_status(dev, lang, timeout=STATUS_READ_S):
     """
     Een netwerkprinter vragen hoe hij ervoor staat (over dezelfde poort als printen): (bereikbaar, fout of None).

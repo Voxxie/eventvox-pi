@@ -56,7 +56,11 @@
   fabrikant (Star: 0519). De agent meldt alle printers die hij vindt (`getStatus().printers`): USB via sysfs (uid op
   fabrikant, product en serienummer), en op het netwerk (alleen met de kiosk-instelling `printer_scan`, standaard uit):
   meteen en daarna elke 10 minuten de /24 van de Pi op poort 9100 (een verbinding
-  openen en meteen sluiten, niets sturen), het MAC-adres uit de ARP-tabel, het model uit de titel van de webpagina van de
+  openen en meteen sluiten, niets sturen). Wat poort 9100 openheeft telt alleen mee als het een bonprinter is: het
+  beantwoordt de statusvraag (ESC/POS `DLE EOT 1`, Star `ESC ACK SOH`; dat antwoord bepaalt ook Star of ESC/POS als
+  EventVOX en de config niets kiezen) of de titel van zijn webpagina noemt een bonprinter (Star, Epson TM, Bixolon, …).
+  Een kantoorprinter krijgt zo nooit een bon (dat zou pagina's onzin geven); in het logboek *Geen bonprinter op …*,
+  een uur niet opnieuw gevraagd. Het MAC-adres uit de ARP-tabel, het model uit de titel van de webpagina van de
   printer; gevonden printers elke 20 s nagaan. Met een printer aangesloten luistert de agent op het lokale netwerk op poort 8787
   (`WAKE_PORT` in `/etc/eventvox-pi/config`, 0 = uit) naar `/wake`: een kassa wekt zo de scanterminal, die dan meteen
   de bonnen ophaalt. Meer kan die poort niet (geen bon, geen gegevens, hoogstens een paar keer per seconde); de Pi meldt
