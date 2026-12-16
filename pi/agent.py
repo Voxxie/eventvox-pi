@@ -693,7 +693,11 @@ class Agent:
             version, values = int(o['version']), o.get('values') or {}
         except (ValueError, KeyError, TypeError):
             return
-        if version == self.state.get('settings_version'):
+        # Elke versie één keer, tenzij deze agent sleutels kent die er bij het toepassen nog niet waren: kwam de
+        # instelling binnen terwijl een oudere versie nog draaide (tijdens het bijwerken), dan liet die een nieuwe
+        # sleutel vallen en zou deze versie hem nooit meer zien. Oude state zonder settings_keys: één keer opnieuw.
+        known = sorted(SETTINGS)
+        if version == self.state.get('settings_version') and self.state.get('settings_keys') == known:
             return
         applied = {}
         for key, rule in SETTINGS.items():
@@ -708,6 +712,7 @@ class Agent:
                 applied[key] = v
         self.state['settings'] = applied
         self.state['settings_version'] = version
+        self.state['settings_keys'] = known
         self.save()
         self.log.add('Instellingen uit EventVOX: ' + (', '.join(sorted(applied)) or 'weer die van de Pi'))
         self.push(True)
