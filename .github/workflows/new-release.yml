@@ -126,6 +126,8 @@ jobs:
 
   build:
     needs: create
+    # Ook als de proef is overgeslagen (zonder_proef): anders slaat GitHub dit mee over en blijft de release leeg
+    if: ${{ !cancelled() && needs.create.result == 'success' }}
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.create.outputs.tag }}
@@ -134,7 +136,7 @@ jobs:
 
   image:
     needs: create
-    if: ${{ !inputs.zonder_image }}
+    if: ${{ !cancelled() && needs.create.result == 'success' && !inputs.zonder_image }}
     uses: ./.github/workflows/image.yml
     with:
       tag: ${{ needs.create.outputs.tag }}
@@ -144,7 +146,7 @@ jobs:
   # releases/latest/download/eventvox-pi.json blijft werken (die wijst naar het image van die vorige release)
   keep-image:
     needs: create
-    if: ${{ inputs.zonder_image }}
+    if: ${{ !cancelled() && needs.create.result == 'success' && inputs.zonder_image }}
     runs-on: ubuntu-24.04
     steps:
       - name: Imager-beschrijving van de vorige release
