@@ -646,3 +646,41 @@ test('a restart asked by EventVOX closes Chromium (kiosk.sh starts it again)', a
     assert.ok(existsSync(join(stateDir, 'restart-requested')), 'not marked as asked (would count as a crash)');
     assert.match(agentOut, /Browser herstarten: opdracht uit EventVOX/);
 });
+
+// Playwright houdt elk tabblad zichtbaar; de kiosk niet: daar is het tabblad van de bon (op de achtergrond) verborgen. Dus
+// hier Chromium zelf, zoals kiosk.sh hem start, en render() van de agent tegen dat verborgen tabblad (0.0.28 en 0.0.29 bleven
+// hangen op img.decode(): "Runtime.evaluate: geen antwoord", de bon werd niet geprint)
+test('a kassabon is drawn in a hidden background tab, as in the real kiosk (no Playwright)', async () => {
+    const port = PORT + 600;
+    const profile = mkdtempSync(join(tmpdir(), 'evx-pi-kiosk-'));
+    const kiosk = spawn(chromium.executablePath(), ['--headless=new', '--kiosk', '--no-first-run', '--no-sandbox',
+        `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, `${base}/scanterminal/?serial=abc`], { stdio: 'ignore' });
+    try {
+        for (let i = 0; i < 100; i++) {
+            try { await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); break; } catch { await new Promise((r) => setTimeout(r, 200)); }
+        }
+        const script = `
+import importlib.util, json, os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+spec = importlib.util.spec_from_file_location('agent', sys.argv[1]); agent = importlib.util.module_from_spec(spec); spec.loader.exec_module(agent)
+bits, height, cuts = agent.Agent.render(None, sys.stdin.read(), 80, 576)
+print(json.dumps({'height': height, 'bytes': len(bits), 'black': sum(bin(b).count('1') for b in bits), 'cuts': len(cuts)}))`;
+        const out = await new Promise((resolve, reject) => {
+            const py = spawn('python3', ['-c', script, AGENT], { env: { ...process.env, EVX_PI_CDP: `http://127.0.0.1:${port}` } });
+            let text = '', err = '';
+            py.stdout.on('data', (d) => { text += d; });
+            py.stderr.on('data', (d) => { err += d; });
+            py.on('close', (code) => (code === 0 ? resolve(JSON.parse(text)) : reject(new Error(err.slice(-400)))));
+            py.stdin.end(BON(base));
+        });
+        assert.ok(out.height > 200, `hoogte ${out.height}`);
+        assert.equal(out.bytes, (576 / 8) * out.height);
+        assert.ok(out.black > 1000, `zwarte punten ${out.black}`);
+        assert.equal(out.cuts, 2);
+    } finally {
+        const gone = new Promise((r) => kiosk.once('exit', r));
+        kiosk.kill();
+        await gone;
+        rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    }
+});
