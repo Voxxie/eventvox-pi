@@ -31,6 +31,10 @@ on:
         description: Eigen notities (optioneel; leeg = de gemergde PR's sinds de vorige versie)
         type: string
         required: false
+      zonder_image:
+        description: Geen nieuw SD-kaart-image (sneller; bestaande Pi's werken gewoon bij). Imager houdt het image van de vorige versie
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -130,7 +134,35 @@ jobs:
 
   image:
     needs: create
+    if: ${{ !inputs.zonder_image }}
     uses: ./.github/workflows/image.yml
     with:
       tag: ${{ needs.create.outputs.tag }}
       notes: ${{ needs.create.outputs.notes }}
+
+  # Zonder nieuw image: de beschrijving voor Raspberry Pi Imager van de vorige release erbij, zodat
+  # releases/latest/download/eventvox-pi.json blijft werken (die wijst naar het image van die vorige release)
+  keep-image:
+    needs: create
+    if: ${{ inputs.zonder_image }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Imager-beschrijving van de vorige release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.create.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # De nieuwste andere gewone release met een image (eventvox-pi.json), ook als die zelf zonder image kwam
+          prev="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
+            --jq "[.[] | select(.tag_name != \"$TAG\" and .draft == false and .prerelease == false and ([.assets[].name] | index(\"eventvox-pi.json\")))][0].tag_name // empty")"
+          if [ -z "$prev" ]; then
+            echo "::warning::Geen eerdere release met een image: Imager heeft voor $TAG geen image"
+            exit 0
+          fi
+          mkdir imager && cd imager
+          for f in eventvox-pi.json eventvox-pi.rpi-imager-manifest; do
+            curl -fsSL -o "$f" "https://github.com/$GITHUB_REPOSITORY/releases/download/$prev/$f"
+          done
+          gh release upload "$TAG" eventvox-pi.json eventvox-pi.rpi-imager-manifest --clobber -R "$GITHUB_REPOSITORY"
+          echo "Imager wijst naar het image van $prev" >> "$GITHUB_STEP_SUMMARY"

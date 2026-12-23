@@ -34,6 +34,9 @@ Zet één of twee Pi's op het testkanaal om een nieuwe versie eerst te proberen.
    bijwerken naar de nieuwe code en herstarten. Is die rood, dan komt er **geen** release (zie de run voor de oorzaak).
    Daarna maakt hij de tag en de release, en meteen het pakket, `update.json` en het image (stap 3 hieronder).
    Alleen in nood (bijvoorbeeld Debian even niet bereikbaar) kun je **zonder_proef** aanvinken.
+   **zonder_image**: geen nieuw SD-kaart-image (de release is dan zo'n 15 minuten eerder klaar). Bestaande Pi's werken
+   gewoon bij; Raspberry Pi Imager houdt het image van de vorige release (werk een nieuwe Pi daarna bij met *Nu bijwerken*
+   in EventVOX). Maak bij een wijziging aan de eerste start (`image/`, `firstboot`) wel een image.
 
    Een release met de hand (hieronder) slaat de proef over.
 

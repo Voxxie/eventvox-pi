@@ -72,7 +72,8 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
 (`agent.model()`), de wifi-interface is niet altijd `wlan0` (`wlan()`). Op een Pi verandert niets: houd die paden gelijk.
 De proef op een pc (`image/pc-test.sh`, workflow *Proef op een pc*) draait de echte installatie op een nagebootste pc: de nieuwste
 release (als die een pc kan) installeren, met `update.sh` bijwerken naar deze code als 99.0.0, herstarten. *Release maken*
-draait hem eerst; bij rood geen release (`zonder_proef` alleen in nood).
+draait hem eerst; bij rood geen release (`zonder_proef` alleen in nood). `zonder_image`: geen nieuw SD-kaart-image; job
+`keep-image` hangt dan `eventvox-pi.json` en het manifest van de vorige gewone release eraan (Imager via `releases/latest` blijft werken).
 
 ## Testen
 Er is geen Pi: test wat kan (`tests/run.sh`, ook in CI) en zeg eerlijk wat alleen op een Pi te testen is (labwc, HDMI,

@@ -6,6 +6,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'pi'))
 import printer  # noqa: E402
@@ -94,6 +95,45 @@ for _ in range(50):
         break
     threading.Event().wait(0.05)
 check(out in got, 'de bon komt in één verbinding bij de printer aan')
+
+# Een Star-printer (TSP100III) stuurt bij de verbinding uit zichzelf zijn status (ASB) en leest wat later. De Pi moet
+# netjes ophangen: sluiten met die ongelezen status is een harde reset (RST), en dan gaat de bon verloren.
+star_srv = socket.socket()
+star_srv.bind(('127.0.0.1', 0))
+star_srv.listen(1)
+star_got = []
+
+
+def serve_star():
+    c, _ = star_srv.accept()
+    c.sendall(b'\x23\x86\x00\x00\x00\x00\x00\x00\x00')   # ASB: 9 bytes status
+    threading.Event().wait(0.4)                                  # de printer is nog even bezig
+    data = b''
+    try:
+        while True:
+            chunk = c.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    except ConnectionResetError:
+        data += b'<RST>'
+    star_got.append(data)
+    c.close()
+
+
+threading.Thread(target=serve_star, daemon=True).start()
+# Groter dan wat de buffers van het netwerk vasthouden: een deel staat nog bij de Pi als hij ophangt (een lange bon
+# naar een trage printer)
+big = out * (4 * 1024 * 1024 // len(out) + 1)
+t0 = time.monotonic()
+printer.write(f'127.0.0.1:{star_srv.getsockname()[1]}', big)
+for _ in range(50):
+    if star_got:
+        break
+    threading.Event().wait(0.05)
+check(star_got == [big], 'Star-printer met eigen status: de hele bon komt aan, geen harde reset')
+check(time.monotonic() - t0 < 3, 'ophangen wacht niet langer dan nodig (de printer hangt zelf op)')
+star_srv.close()
 try:
     srv.shutdown(socket.SHUT_RDWR)
 except OSError:
