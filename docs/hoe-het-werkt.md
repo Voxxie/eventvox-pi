@@ -53,7 +53,8 @@
   netwerk, in de printweergave), zet hem om naar 1 bit per punt en stuurt hem in Star Graphic Mode (raster) of als
   ESC/POS-afbeelding (`GS v 0`) naar de printer die EventVOX bij de bon noemt (`/dev/usb/lpN`, of een netwerkprinter
   op poort 9100) (`printer.py`). Star of ESC/POS: wat in EventVOX gekozen is, anders `PRINTER_LANG`, anders via USB de
-  fabrikant (Star: 0519). De agent meldt alle printers die hij vindt (`getStatus().printers`): USB via sysfs (uid op
+  fabrikant (Star: 0519), op het netwerk het antwoord op de statusvraag of het model op zijn webpagina (`title_lang`: TSP,
+  mC-Print, SM-; een TSP100III antwoordt niet en kent alleen Star). De agent meldt alle printers die hij vindt (`getStatus().printers`): USB via sysfs (uid op
   fabrikant, product en serienummer), en op het netwerk (alleen met de kiosk-instelling `printer_scan`, standaard uit):
   bij het starten (en het aanzetten) en op verzoek (*Printers zoeken* in EventVOX) de /24 van de Pi op poort 9100 (een verbinding
   openen en meteen sluiten, niets sturen). Wat poort 9100 openheeft telt alleen mee als het een bonprinter is: het

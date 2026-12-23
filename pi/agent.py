@@ -1037,13 +1037,16 @@ class Agent:
             # Alleen een bonprinter: hij beantwoordt de statusvraag, of zijn webpagina noemt een bonprinter. Een
             # kantoorprinter op 9100 zou van een bon pagina's onzin printen.
             lang = printer.identify(host, port)
-            if not lang and not printer.receipt_title(printer.http_title(host)):
+            title = None if lang else printer.http_title(host)
+            if not lang and not printer.receipt_title(title):
                 if host not in self.not_receipt:
                     self.log.add(f'Geen bonprinter op {host}:{port} (genegeerd)')
                 self.not_receipt[host] = time.monotonic()
                 continue
             self.not_receipt.pop(host, None)
             entry = self.net_entry(host, port)
+            # Geen antwoord op de statusvraag (zoals een TSP100III): de taal dan uit het model op zijn webpagina
+            lang = lang or printer.title_lang(title)
             if lang:
                 self.net_langs[entry['uid']] = lang
             self.remember(entry)

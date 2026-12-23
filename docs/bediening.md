@@ -75,7 +75,7 @@ die de printer ziet, zonder printvenster, en meerdere kassa's printen op dezelfd
 
 | Soort | Printers | Instellen |
 |---|---|---|
-| **Star** (Star Graphic Mode) | TSP100III/IV (TSP143), TSP650II, TSP700II, TSP800II, mC-Print3, mPOP | Via USB herkent de Pi Star vanzelf; op het netwerk: kies *Star* bij de printer in EventVOX |
+| **Star** (Star Graphic Mode) | TSP100III/IV (TSP143), TSP650II, TSP700II, TSP800II, mC-Print3, mPOP | Vanzelf: via USB aan de fabrikant, op het netwerk aan het antwoord op de statusvraag of aan het model op de webpagina van de printer. Lukt dat niet (de bon heet *geprint*, maar er komt niets uit): kies *Star* bij de printer in EventVOX |
 | **ESC/POS** | Epson TM-T20II/III, TM-T88V/VI/VII, TM-m30; Bixolon, Citizen (CT-S310, CT-S4000), Sewoo; de 80 mm-printers van Xprinter, Rongta, Munbyn, HPRT | Vanzelf (alles wat geen Star is) |
 
 Een printer via USB moet op Linux als `/dev/usb/lp0` verschijnen (USB *Printer Class*; bij een TSP100III die op *Vendor
