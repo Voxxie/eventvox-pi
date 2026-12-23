@@ -55,7 +55,7 @@
   op poort 9100) (`printer.py`). Star of ESC/POS: wat in EventVOX gekozen is, anders `PRINTER_LANG`, anders via USB de
   fabrikant (Star: 0519). De agent meldt alle printers die hij vindt (`getStatus().printers`): USB via sysfs (uid op
   fabrikant, product en serienummer), en op het netwerk (alleen met de kiosk-instelling `printer_scan`, standaard uit):
-  meteen en daarna elke 10 minuten de /24 van de Pi op poort 9100 (een verbinding
+  bij het starten (en het aanzetten) en op verzoek (*Printers zoeken* in EventVOX) de /24 van de Pi op poort 9100 (een verbinding
   openen en meteen sluiten, niets sturen). Wat poort 9100 openheeft telt alleen mee als het een bonprinter is: het
   beantwoordt de statusvraag (ESC/POS `DLE EOT 1`, Star `ESC ACK SOH`; dat antwoord bepaalt ook Star of ESC/POS als
   EventVOX en de config niets kiezen) of de titel van zijn webpagina noemt een bonprinter (Star, Epson TM, Bixolon, …).

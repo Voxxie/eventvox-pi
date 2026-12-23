@@ -19,7 +19,7 @@ en bijwerken alleen in het logboek), EVX_PI_TICK (seconden tussen twee rondes, s
 standaard /dev/usb/lp0; in de tests een bestand), EVX_PI_PRINTER_DIR (waar usblp de printers zet, standaard /dev/usb),
 EVX_PI_WAKE_PORT (de poort van de wekker, standaard 8787; 0 = uit), EVX_PI_PRINTER_SCAN (0 = het netwerk niet
 afzoeken), EVX_PI_SCAN_HOSTS (adressen om af te zoeken, met komma's; standaard de /24 van de Pi), EVX_PI_SCAN_PORT
-(standaard 9100), EVX_PI_SCAN_EVERY en EVX_PI_NET_CHECK (seconden, standaard 600 en 20), EVX_PI_ARP (standaard
+(standaard 9100), EVX_PI_SCAN_EVERY en EVX_PI_NET_CHECK (seconden, standaard 0: alleen bij het starten en op verzoek, en 20), EVX_PI_ARP (standaard
 /proc/net/arp).
 """
 import base64
@@ -75,9 +75,11 @@ SETTINGS = {'update_channel': ('stable', 'beta'), 'auto_update': bool, 'nightly_
 WAKE_PORT_DEFAULT = 8787
 WAKE_MIN_S = 0.3
 # Netwerkprinters: alleen met de instelling printer_scan uit EventVOX (standaard uit: op een netwerk van anderen lijkt
-# het op een poortscan; PRINTER_SCAN=1 of 0 in de config gaat voor) de /24 van de Pi afzoeken op poort 9100, meteen en
-# daarna elke 10 minuten; de gevonden printers elke 20 s nagaan; een printer die een uur niet bereikbaar was valt weg
-SCAN_EVERY_S = float(os.environ.get('EVX_PI_SCAN_EVERY') or 600)
+# het op een poortscan; PRINTER_SCAN=1 of 0 in de config gaat voor) de /24 van de Pi afzoeken op poort 9100, alleen bij
+# het starten (of het aanzetten van de instelling) en op verzoek (opdracht scan_printers uit EventVOX): printers komen er
+# zelden bij; de gevonden printers elke 20 s nagaan; een printer die een uur niet bereikbaar was valt weg.
+# EVX_PI_SCAN_EVERY > 0: daarnaast elke zoveel seconden (de tests)
+SCAN_EVERY_S = float(os.environ.get('EVX_PI_SCAN_EVERY') or 0)
 NET_CHECK_S = float(os.environ.get('EVX_PI_NET_CHECK') or 20)
 NET_FORGET_S = 3600
 MAX_PRINTERS = 16
@@ -513,6 +515,7 @@ class Agent:
         self.wake_at = 0
         self.net_printers = {}    # uid -> netwerkprinter { uid, kind, model, address, device, connected, seen_at }
         self.net_lock = threading.Lock()
+        self.scan_now = threading.Event()   # opdracht scan_printers: nu netwerkprinters zoeken
         self.print_errors = {}    # uid -> de fout van de laatste bon op die printer
         self.status_errors = {}   # uid -> wat de printer zelf meldt (Papier op, Klep open), elke NET_CHECK_S gevraagd
         self.langs = {}           # uid -> de taal uit EventVOX (de laatste bon), voor de statusvraag
@@ -683,6 +686,8 @@ class Agent:
             self.locate()
         elif name == 'refresh_screen':
             self.refresh_screen()
+        elif name == 'scan_printers':
+            self.scan_now.set()
         elif name == 'connect_signin':
             threading.Thread(target=self.rpi_connect_signin, daemon=True).start()
         elif name == 'connect_signout':
@@ -963,9 +968,12 @@ class Agent:
         return out
 
     def printer_loop(self):
-        """Op de achtergrond: netwerkprinters zoeken (hoogstens elke SCAN_EVERY_S) en de gevonden elke NET_CHECK_S nagaan"""
+        """Op de achtergrond: netwerkprinters zoeken (bij het starten en op verzoek, scan_now) en de gevonden elke
+        NET_CHECK_S nagaan"""
         last_scan = None
         while True:
+            asked = self.scan_now.is_set()
+            self.scan_now.clear()
             try:
                 on = self.scan_on()
                 if not on and last_scan is not None:
@@ -976,14 +984,17 @@ class Agent:
                     with self.net_lock:
                         for uid in [u for u, p in self.net_printers.items() if printer.network(p['device']) != net]:
                             del self.net_printers[uid]
-                if on and (last_scan is None or time.monotonic() - last_scan >= SCAN_EVERY_S):
+                if asked and not on:
+                    self.log.add('Printers zoeken gevraagd, maar Netwerkprinters zoeken staat uit')
+                if on and (last_scan is None or asked or (SCAN_EVERY_S > 0 and time.monotonic() - last_scan >= SCAN_EVERY_S)):
                     last_scan = time.monotonic()
                     self.scan_network()
                 self.check_net_printers()
                 self.check_usb_status()
             except (OSError, ValueError) as e:
                 self.log.add('Printers zoeken: ' + type(e).__name__)
-            time.sleep(NET_CHECK_S)
+            # Een verzoek (scan_printers) wacht niet op de volgende ronde
+            self.scan_now.wait(NET_CHECK_S)
 
     def net_entry(self, host, port):
         """Een gevonden netwerkprinter; het model van zijn webpagina (eens per printer), anders zijn adres"""
