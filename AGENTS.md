@@ -29,7 +29,7 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    (Star BEL, ESC/POS `ESC p 0`), `document: null` met `drawer`: alleen de lade; `hasPrinter()`;
    `getStatus().printers [{ uid, kind usb|network, model?, address?, device, connected, error? }]` (hoogstens 16; `error`
    ook wat de printer zelf meldt, elke 20 s gevraagd: USB via usblp, netwerk ESC/POS `DLE EOT 1/2/4`, Star `ESC ACK SOH`
-   (ASB), niet tijdens een bon; een ongeldige opdracht is geen printerfout): USB op
+   (ASB), niet tijdens een bon; een ongeldige opdracht is geen printerfout; na een Star-bon op het netwerk de ASB die de printer zelf stuurt (`printer.star_after()`): papier op, klep open of een fout is geen *geprint*): USB op
    `usb:<vid>:<pid>:<serienummer>` (anders `usbport:<serienummer Pi>:<poort>`), netwerk op `net:<MAC>` (alleen met de instelling
    `printer_scan` uit EventVOX, standaard uit: de /24 op 9100 afzoeken bij het starten (en het aanzetten) en op verzoek (opdracht `scan_printers`), alleen wat als bonprinter antwoordt (`identify()`: ESC/POS `DLE EOT 1` of Star ASB, anders `receipt_title()` van de webpagina; nooit een kantoorprinter, die zou onzin printen); `PRINTER_SCAN=1|0` in de
    config gaat voor; `PRINTER_DEVICE=host[:poort]` werkt altijd, ook achter een router);
@@ -74,6 +74,8 @@ De proef op een pc (`image/pc-test.sh`, workflow *Proef op een pc*) draait de ec
 release (als die een pc kan) installeren, met `update.sh` bijwerken naar deze code als 99.0.0, herstarten. *Release maken*
 draait hem eerst; bij rood geen release (`zonder_proef` alleen in nood). `zonder_image`: geen nieuw SD-kaart-image; job
 `keep-image` hangt dan `eventvox-pi.json` en het manifest van de vorige gewone release eraan (Imager via `releases/latest` blijft werken).
+*Release maken* maakt de release als concept; `release.yml` publiceert hem pas als `update.json` en het pakket eraan hangen
+(anders zou `releases/latest/download/update.json` een 404 geven en vond geen Pi een update, zoals bij v0.0.31 en v0.0.32).
 
 ## Testen
 Er is geen Pi: test wat kan (`tests/run.sh`, ook in CI) en zeg eerlijk wat alleen op een Pi te testen is (labwc, HDMI,

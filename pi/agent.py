@@ -74,6 +74,7 @@ SETTINGS = {'update_channel': ('stable', 'beta'), 'auto_update': bool, 'nightly_
 # komt altijd via EventVOX, dus wie de wekker aanroept kan niets printen of lezen. Hoogstens een paar keer per seconde.
 WAKE_PORT_DEFAULT = 8787
 WAKE_MIN_S = 0.3
+WOKEN_S = 15          # een bon zo kort na een seintje van de kassa telt als gewekt (logboek)
 # Netwerkprinters: alleen met de instelling printer_scan uit EventVOX (standaard uit: op een netwerk van anderen lijkt
 # het op een poortscan; PRINTER_SCAN=1 of 0 in de config gaat voor) de /24 van de Pi afzoeken op poort 9100, alleen bij
 # het starten (of het aanzetten van de instelling) en op verzoek (opdracht scan_printers uit EventVOX): printers komen er
@@ -88,6 +89,11 @@ PRINTER_DIR = os.environ.get('EVX_PI_PRINTER_DIR', '/dev/usb')
 ARP = os.environ.get('EVX_PI_ARP', '/proc/net/arp')
 LAN_NETS = [ipaddress.IPv4Network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]   # RFC 1918
 DEFAULTS = {'update_channel': 'stable', 'auto_update': False, 'nightly_reload': True, 'nightly_hour': 4, 'printer_scan': False}
+
+
+def seconds_nl(v):
+    """1.25 -> '1,3' (seconden in het logboek)"""
+    return f'{v:.1f}'.replace('.', ',')
 
 
 class PrintProblem(Exception):
@@ -1206,6 +1212,10 @@ class Agent:
         elif not isinstance(doc, str) or not doc.strip() or len(doc) > 2 * 1024 * 1024:
             raise BadJob('Ongeldige bon')
         width = job.get('width_mm') if job.get('width_mm') in (58, 80) else 80
+        # Voor het logboek: kwam de bon na een seintje van de kassa (de wekker) of bij het gewone ophalen, en hoe lang
+        # tekenen en versturen duurden (waar een trage bon op wacht)
+        t0 = time.monotonic()
+        woken = self.wake_at and t0 - self.wake_at < WOKEN_S
         dev, lang, cut = self.target(job.get('printer'))
         net = printer.network(dev)
         if not (printer.reachable(dev) if net else os.path.exists(dev)):
@@ -1218,6 +1228,7 @@ class Agent:
         if doc is not None:
             dots = printer.dots_for(width, self.cfg)
             bits, height, cuts = self.render(doc, width, dots)
+            t_render = time.monotonic() - t0
             black = sum(bin(b).count('1') for b in bits)
             if not black:
                 # Een witte strook papier (of niets) zou er "geprint" uitzien; dan liever een fout
@@ -1227,7 +1238,7 @@ class Agent:
             make = printer.raster if lang == 'star' else printer.escpos
             data += make(bits, dots // 8, height, cuts, cut or printer.cut_mode(self.cfg))
         try:
-            printer.write(dev, data)
+            reply = printer.write(dev, data)
         except TimeoutError:
             raise PrintProblem('Printer reageert niet') from None
         except PermissionError:
@@ -1236,6 +1247,14 @@ class Agent:
             if net:
                 raise PrintProblem('Netwerkprinter niet bereikbaar') from None
             raise
+        if doc is not None:
+            secs = seconds_nl
+            self.print_info += (f", {'gewekt door de kassa' if woken else 'opgehaald zonder wekker'}, tekenen "
+                                f'{secs(t_render)} s, versturen {secs(time.monotonic() - t0 - t_render)} s')
+        # Een Star-printer op het netwerk zegt na de bon hoe hij ervoor staat: papier op of klep open is geen "geprint"
+        after = printer.star_after(reply) if lang == 'star' and net else None
+        if after:
+            raise PrintProblem(f'{after} (de bon is misschien niet of niet helemaal geprint)')
         return height
 
     def target(self, want):

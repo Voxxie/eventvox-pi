@@ -126,13 +126,14 @@ threading.Thread(target=serve_star, daemon=True).start()
 # naar een trage printer)
 big = out * (4 * 1024 * 1024 // len(out) + 1)
 t0 = time.monotonic()
-printer.write(f'127.0.0.1:{star_srv.getsockname()[1]}', big)
+star_reply = printer.write(f'127.0.0.1:{star_srv.getsockname()[1]}', big)
 for _ in range(50):
     if star_got:
         break
     threading.Event().wait(0.05)
 check(star_got == [big], 'Star-printer met eigen status: de hele bon komt aan, geen harde reset')
 check(time.monotonic() - t0 < 3, 'ophangen wacht niet langer dan nodig (de printer hangt zelf op)')
+check(star_reply == b'\x23\x86\x00\x00\x00\x00\x00\x00\x00', 'write() geeft wat de printer terugstuurde (zijn status)')
 star_srv.close()
 try:
     srv.shutdown(socket.SHUT_RDWR)
@@ -236,6 +237,16 @@ asb[5] = 0
 asb[2] = 0x20
 check(printer.star_status(bytes(asb)) == 'Klep open', 'Star: klep open')
 check(printer.star_status(b'\x23\x86\x00') is False and printer.star_status(b'Hello') is False and printer.star_status(b'') is False, 'Star: geen geldig antwoord')
+
+# Na de bon (star_after): de laatste volledige ASB telt, ruis en halve stukken worden overgeslagen
+ok_asb = bytes([0x23, 0x86, 0, 0, 0, 0, 0, 0, 0])
+paper_out = bytes([0x23, 0x86, 0, 0, 0, 0x08, 0, 0, 0])
+offline = bytes([0x23, 0x86, 0x08, 0, 0, 0, 0, 0, 0])
+check(printer.star_after(b'') is None and printer.star_after(b'onzin') is None, 'Star na de bon: niets of onzin is geen fout')
+check(printer.star_after(ok_asb + paper_out) == 'Papier op', 'Star na de bon: papier op aan het eind')
+check(printer.star_after(paper_out + ok_asb) is None, 'Star na de bon: papier op, daarna weer goed: geen fout')
+check(printer.star_after(b'\x00' + paper_out + ok_asb[:4]) == 'Papier op', 'Star na de bon: ruis ervoor, half stuk erna')
+check(printer.star_after(ok_asb + offline) is None, 'Star na de bon: alleen offline (even bij het snijden) is geen fout')
 
 status_srv = socket.socket()
 status_srv.bind(('127.0.0.1', 0))

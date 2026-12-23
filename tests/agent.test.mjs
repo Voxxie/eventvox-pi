@@ -487,7 +487,7 @@ test('a kassabon prints on a USB printer as Star raster (and ESC/POS for an Epso
     assert.ok(!tabs.some((t) => t.url === 'about:blank'), 'a print tab was left open');
     // Nothing of the bon in the log, only how it went (language, USB or network, how much black)
     assert.doesNotMatch(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Testdorp|Ticket/);
-    assert.match(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Bon geprint \(\d+ mm, Star, USB, \d+% zwart\)/);
+    assert.match(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Bon geprint \(\d+ mm, Star, USB, \d+% zwart, opgehaald zonder wekker, tekenen \d+,\d s, versturen \d+,\d s\)/);
     console.log(`bon getekend en omgezet in ${took} ms`);
 
     // The wekker: with a printer the kassa can wake the Pi on the local network; the scanterminal hears it at once
@@ -546,15 +546,22 @@ test('every printer the Pi finds is reported (USB by serial number, the network 
     // it answers like an Epson (paper out when paperOut); those connections are no bon
     const got = [];
     let paperOut = false;
-    const net = createNetServer((c) => {
+    // A Star printer sends its status (ASB) by itself: starAfter is what it says when the bon is in
+    let starAfter = null;
+    const net = createNetServer({ allowHalfOpen: true }, (c) => {
         const parts = [];
         let asking = null;
         c.on('data', (d) => {
-            if (asking === null) asking = d[0] === 0x10 && d[1] === 0x04;
+            if (asking === null) asking = d[0] === 0x10 && d[1] === 0x04 ? 'escpos' : d[0] === 0x1b && d[1] === 0x06 && d[2] === 0x01 ? 'star' : false;
             if (!asking) return parts.push(d);
+            // After a Star bon the Pi asks like a Star (ESC ACK SOH): then the ASB
+            if (asking === 'star') return c.write(Buffer.from([0x23, 0x86, 0, 0, 0, paperOut ? 0x08 : 0, 0, 0, 0]));
             for (let i = 0; i + 2 < d.length; i += 3) c.write(Buffer.from([d[i + 2] === 4 && paperOut ? 0x72 : 0x12]));
         });
-        c.on('end', () => { if (parts.length) got.push(Buffer.concat(parts)); });
+        c.on('end', () => {
+            if (parts.length) got.push(Buffer.concat(parts));
+            c.end(parts.length && starAfter ? starAfter : undefined);
+        });
         c.on('error', () => {});
     });
     // First an office printer on the same port: it takes the connection but does not answer the status question.
@@ -596,6 +603,17 @@ test('every printer the Pi finds is reported (USB by serial number, the network 
     assert.ok(parseEscpos(got[2].subarray(5)).init, 'then the bon');
     assert.deepEqual(await printBon(page, { id: 'job-d3', document: null, width_mm: 80, printer: { uid: np.uid, lang: 'escpos' } }),
         { id: 'job-d3', ok: false, error: 'Ongeldige bon' }, 'no document without the drawer');
+    // Star on the network: after the bon the printer says how it is; paper out (or the cover open) is no "printed"
+    starAfter = Buffer.from([0x23, 0x86, 0, 0, 0, 0x08, 0, 0, 0]);
+    assert.deepEqual(await printBon(page, { id: 'job-s1', document: BON(base), width_mm: 80, printer: { uid: np.uid, lang: 'star', cut: 'full' } }),
+        { id: 'job-s1', ok: false, error: 'Papier op (de bon is misschien niet of niet helemaal geprint)' });
+    starAfter = Buffer.from([0x23, 0x86, 0, 0, 0, 0, 0, 0, 0]);
+    // Right after a wake-up call from a kassa: the log says so (that is how a slow bon is explained)
+    assert.equal((await fetch(`http://127.0.0.1:${WAKE}/wake`, { method: 'POST' })).status, 204);
+    assert.deepEqual(await printBon(page, { id: 'job-s2', document: BON(base), width_mm: 80, printer: { uid: np.uid, lang: 'star', cut: 'full' } }), { id: 'job-s2', ok: true });
+    assert.equal(parseStar(got.at(-1)).header[0], 'R', 'Star raster on the network');
+    assert.match(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Bon geprint \(\d+ mm, Star, netwerk, \d+% zwart, gewekt door de kassa, tekenen \d+,\d s, versturen \d+,\d s\)/);
+    starAfter = null;
     got.length = 1;
     // Paper out: the printer says so when asked, without a bon; the kassa hears it through EventVOX
     paperOut = true;

@@ -32,7 +32,10 @@ Zet één of twee Pi's op het testkanaal om een nieuwe versie eerst te proberen.
 
    Eerst draait hij de **proef op een pc** (ruim 5 minuten): de nieuwste release installeren op een nagebootste pc,
    bijwerken naar de nieuwe code en herstarten. Is die rood, dan komt er **geen** release (zie de run voor de oorzaak).
-   Daarna maakt hij de tag en de release, en meteen het pakket, `update.json` en het image (stap 3 hieronder).
+   Daarna maakt hij de release, eerst als **concept**, en meteen het pakket, `update.json` en het image (stap 3
+   hieronder). Pas als het pakket en `update.json` eraan hangen, wordt het concept een gewone release met tag; tot dan
+   blijft de vorige release de nieuwste en merken de Pi's niets. Mislukt het bouwen, dan blijft er alleen een concept
+   staan (zonder tag); een volgende *Release maken* met hetzelfde versienummer ruimt dat op.
    Alleen in nood (bijvoorbeeld Debian even niet bereikbaar) kun je **zonder_proef** aanvinken.
    **zonder_image**: geen nieuw SD-kaart-image (de release is dan zo'n 15 minuten eerder klaar). Bestaande Pi's werken
    gewoon bij; Raspberry Pi Imager houdt het image van de vorige release (werk een nieuwe Pi daarna bij met *Nu bijwerken*
