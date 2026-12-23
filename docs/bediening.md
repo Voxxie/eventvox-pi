@@ -56,8 +56,10 @@ die de printer ziet, zonder printvenster, en meerdere kassa's printen op dezelfd
 - **Meteen printen**: staat de kassa op hetzelfde netwerk als de Pi, dan *wekt* de kassa de Pi direct na het versturen
   (poort 8787 op de Pi, alleen een seintje: de bon zelf gaat altijd via EventVOX). Dan begint de bon meteen in plaats
   van binnen 3 seconden. Chrome en Edge vragen daar de eerste keer toestemming voor (*apparaten op je lokale netwerk
-  vinden*): kies **Toestaan**. Safari, Firefox of een gastnetwerk dat toestellen van elkaar scheidt: dan print hij
-  gewoon binnen 3 seconden. Het adres van de Pi hoeft niet vast te staan; de Pi meldt het zelf aan EventVOX.
+  vinden*): kies **Toestaan**. Safari en Firefox proberen het via https (de Pi heeft geen certificaat; de poging zelf
+  is het seintje). Daarnaast legt de kassa een directe lijn (WebRTC) naar de scanterminal op de Pi, die EventVOX
+  alleen tot stand helpt brengen: dat werkt ook via een gastnetwerk of een ander netwerk. Lukt geen van die drie, dan
+  print hij gewoon binnen 3 seconden. Het adres van de Pi hoeft niet vast te staan; de Pi meldt het zelf aan EventVOX.
 - Bij *Bonprinters* en op de terminalpagina in EventVOX staan de printers: het model, welke Pi's ze zien, en of ze
   bereikbaar zijn. De Pi vraagt de printer elke 20 seconden hoe hij ervoor staat, ook zonder bon: *Papier op* of *Klep
   open* zie je dan meteen in EventVOX en op de kassa. De kassa meldt een bon die niet geprint is.

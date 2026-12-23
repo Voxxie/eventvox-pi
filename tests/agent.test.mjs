@@ -510,6 +510,24 @@ test('a kassabon prints on a USB printer as Star raster (and ESC/POS for an Epso
     await Promise.all([1, 2, 3, 4, 5].map(() => fetch(`http://127.0.0.1:${WAKE}/wake`)));
     await wait(300);
     assert.equal(await page.evaluate(() => window.__wakes), 2);
+    // https://ip:8787/wake (Safari, Firefox: no http from an https page): the TLS handshake itself is the wake-up
+    // call; the Pi has no certificate and closes, the browser's error is ignored
+    await wait(400);
+    const tls = await import('node:tls');
+    const tlsErr = await new Promise((res) => {
+        const s = tls.connect({ host: '127.0.0.1', port: WAKE, rejectUnauthorized: false, servername: 'evx.invalid' });
+        s.on('secureConnect', () => { s.destroy(); res(null); });
+        s.on('error', (e) => res(e));
+        s.on('close', () => res(new Error('closed')));
+    });
+    assert.ok(tlsErr, 'no TLS answer');
+    await until(async () => (await page.evaluate(() => window.__wakes)) === 3);
+    // A plain connection that sends nothing does not wake and does not hang the wekker
+    const idle = (await import('node:net')).connect(WAKE, '127.0.0.1');
+    await wait(400);
+    assert.equal((await fetch(`http://127.0.0.1:${WAKE}/wake`, { method: 'POST' })).status, 204);
+    await until(async () => (await page.evaluate(() => window.__wakes)) === 4);
+    idle.destroy();
     assert.equal((await fetch(`http://127.0.0.1:${WAKE}/print`)).status, 404, 'only /wake');
     assert.doesNotMatch(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /wake\b/i);
 
