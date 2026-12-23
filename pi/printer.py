@@ -245,29 +245,36 @@ def finish(s, wait=NET_FINISH_S):
     Netjes ophangen na een bon: eerst onze kant dicht (de printer ziet het einde van de opdracht), dan lezen wat de
     printer terugstuurt tot hij zelf ophangt (hoogstens wait seconden). Een Star-printer stuurt uit zichzelf zijn status
     (ASB); sluiten met ongelezen bytes is voor Linux een harde reset (RST), en dan liet een TSP100III de bon liggen
-    (0.0.30: "Bon geprint", er kwam niets uit).
+    (0.0.30: "Bon geprint", er kwam niets uit). Geeft wat de printer stuurde (hoogstens 4 KB).
     """
+    got = bytearray()
     try:
         s.shutdown(socket.SHUT_WR)
     except OSError:
-        return
+        return bytes(got)
     deadline = time.monotonic() + wait
-    while True:
+    while len(got) < 4096:
         left = deadline - time.monotonic()
         if left <= 0:
-            return
+            break
         s.settimeout(min(left, 1.0))
         try:
-            if not s.recv(4096):
-                return   # de printer hing op: alles is binnen
+            chunk = s.recv(4096)
         except socket.timeout:
             continue
         except OSError:
-            return
+            break
+        if not chunk:
+            break   # de printer hing op: alles is binnen
+        got += chunk
+    return bytes(got)
 
 
 def write(dev, data, timeout=WRITE_TIMEOUT_S):
-    """Naar de printer (USB of netwerk); een printer die niets aanneemt (vastgelopen) mag de agent niet ophouden"""
+    """
+    Naar de printer (USB of netwerk); een printer die niets aanneemt (vastgelopen) mag de agent niet ophouden. Geeft
+    wat een netwerkprinter terugstuurde (Star: zijn status, star_after()), bij USB b''.
+    """
     result = {}
     net = network(dev)
 
@@ -277,7 +284,7 @@ def write(dev, data, timeout=WRITE_TIMEOUT_S):
                 with socket.create_connection(net, timeout=NET_CONNECT_S) as s:
                     s.settimeout(timeout)
                     s.sendall(data)
-                    finish(s)
+                    result['reply'] = finish(s)
                 result['ok'] = True
                 return
             with open(dev, 'wb', buffering=0) as f:
@@ -296,6 +303,7 @@ def write(dev, data, timeout=WRITE_TIMEOUT_S):
         raise TimeoutError('Printer reageert niet')
     if 'error' in result:
         raise result['error']
+    return result.get('reply', b'')
 
 
 # --- printers vinden ---
@@ -478,6 +486,25 @@ def star_status(asb):
     if asb[2] & 0x08:
         return 'Printer staat offline'
     return None
+
+
+def star_after(reply):
+    """
+    Wat een Star-printer na de bon meldt: hij stuurt zijn status (ASB) bij de verbinding en bij elke verandering, dus
+    de laatste volledige ASB is de stand na de bon. 'Papier op', 'Klep open' of 'Printer meldt een fout', anders None
+    (ook als er niets of onzin kwam: een printer die niets terugstuurt, printte gewoon). Offline alleen telt niet: dat
+    is een Star even tijdens het snijden.
+    """
+    last, i = None, 0
+    while i < len(reply):
+        b = reply[i]
+        size = ((b >> 2) & 0x08) | ((b >> 1) & 0x07)
+        if b & 0x91 != 0x01 or size < 6 or i + size > len(reply):
+            i += 1
+            continue
+        last = star_status(reply[i:i + size])
+        i += size
+    return last if last in ('Papier op', 'Klep open', 'Printer meldt een fout') else None
 
 
 def _recv(sock, n, deadline):

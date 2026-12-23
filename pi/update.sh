@@ -37,7 +37,8 @@ trap 'rm -rf "$TMP"' EXIT
 MINE="$(cat "$OPT/VERSION_CODE" 2>/dev/null || echo 0)"
 KIT=""
 FAILED=""
-if curl -fsSL --max-time 30 -o "$TMP/update.json" "$INDEX"; then
+# De HTTP-code erbij: een release zonder update.json (404) is iets anders dan geen internet
+if HTTP="$(curl -fsSL --max-time 30 -o "$TMP/update.json" -w '%{http_code}' "$INDEX" 2>/dev/null)"; then
   CODE="$(field versionCode < "$TMP/update.json")"
   NAME="$(field versionName < "$TMP/update.json")"
   if [[ "$CODE" =~ ^[0-9]+$ ]] && [ "$CODE" -gt "$MINE" ]; then
@@ -51,7 +52,11 @@ if curl -fsSL --max-time 30 -o "$TMP/update.json" "$INDEX"; then
     fi
   fi
 else
-  FAILED="Controle mislukt: GitHub niet bereikbaar"
+  case "$HTTP" in
+    000|"") FAILED="Controle mislukt: GitHub niet bereikbaar" ;;
+    404) FAILED="Controle mislukt: geen update.json in de nieuwste release (die is nog bezig of mislukt)" ;;
+    *) FAILED="Controle mislukt: GitHub antwoordde met HTTP $HTTP" ;;
+  esac
 fi
 
 if [ "$MODE" = app ]; then
