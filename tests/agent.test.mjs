@@ -18,6 +18,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const AGENT = fileURLToPath(new URL('../pi/agent.py', import.meta.url));
 const PORT = 9300 + Math.floor(Math.random() * 500);
 // De wekker van de bonprinter (in het echt 8787)
+const WOKEN_WAIT = 15500; // the agent counts a bon as woken up to 15 s after a wake-up call
 const WAKE = 20000 + Math.floor(Math.random() * 20000);
 // Een netwerkprinter (in het echt poort 9100) op 127.0.0.1
 const NETP = 40000 + Math.floor(Math.random() * 10000);
@@ -631,6 +632,16 @@ test('every printer the Pi finds is reported (USB by serial number, the network 
     assert.deepEqual(await printBon(page, { id: 'job-s2', document: BON(base), width_mm: 80, printer: { uid: np.uid, lang: 'star', cut: 'full' } }), { id: 'job-s2', ok: true });
     assert.equal(parseStar(got.at(-1)).header[0], 'R', 'Star raster on the network');
     assert.match(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Bon geprint \(\d+ mm, Star, netwerk, \d+% zwart, gewekt door de kassa, tekenen \d+,\d s, versturen \d+,\d s\)/);
+    // Counted per day: woken (by the wekker, or the scanterminal woken over the direct line: job.woken) or not
+    const counts = async () => { const p = (await status(page)).printer; return [p.woken ?? 0, p.polled ?? 0, p.counted_on]; };
+    const [w0, p0] = await counts();
+    await wait(WOKEN_WAIT);
+    assert.deepEqual(await printBon(page, { id: 'job-s3', document: BON(base), width_mm: 80, woken: true, printer: { uid: np.uid, lang: 'star', cut: 'full' } }), { id: 'job-s3', ok: true });
+    assert.deepEqual(await printBon(page, { id: 'job-s4', document: BON(base), width_mm: 80, printer: { uid: np.uid, lang: 'star', cut: 'full' } }), { id: 'job-s4', ok: true });
+    const today = new Date();
+    const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    assert.deepEqual(await counts(), [w0 + 1, p0 + 1, day]);
+    assert.ok(w0 >= 1, 'the bon after the wekker counted as woken');
     starAfter = null;
     got.length = 1;
     // Paper out: the printer says so when asked, without a bon; the kassa hears it through EventVOX
