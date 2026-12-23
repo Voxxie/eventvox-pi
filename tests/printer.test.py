@@ -245,5 +245,10 @@ for t in ('Star Micronics TSP143IIILAN', 'EPSON TM-m30III', 'TM-T20III', 'BIXOLO
     check(printer.receipt_title(t), f'webpagina van een bonprinter: {t}')
 for t in ('HP LaserJet Pro M404', 'EPSON WF-3820 Series', 'Brother MFC-L2710DW', 'Canon iR-ADV C3530', None, ''):
     check(not printer.receipt_title(t), f'webpagina van een kantoorprinter: {t!r}')
+# Geen antwoord op de statusvraag: de taal uit het model op de webpagina (een TSP100III kent alleen Star Graphic Mode)
+for t in ('TSP100III Network Utility', 'Star TSP143IIILAN', 'Star Micronics TSP654II', 'mC-Print3', 'SM-L200'):
+    check(printer.title_lang(t) == 'star', f'Star uit de webpagina: {t}')
+for t in ('EPSON TM-m30III', 'TM-T20III', 'BIXOLON SRP-350plusIII', 'Xprinter XP-Q80', 'Thermal Receipt Printer', None, ''):
+    check(printer.title_lang(t) is None, f'geen Star (dus ESC/POS): {t!r}')
 status_srv.close()
 check(printer.net_status('127.0.0.1:1', 'escpos', timeout=0.3) == (False, None), 'niet bereikbaar')

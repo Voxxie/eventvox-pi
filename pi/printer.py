@@ -479,6 +479,16 @@ def receipt_title(title):
     return bool(title and RECEIPT_TITLE.search(title))
 
 
+# Star-modellen in de titel van hun webpagina (TSP100III: "TSP100III Network Utility"; TSP143IIILAN, mC-Print3, SM-L200).
+# Een TSP100 kent alleen Star Graphic Mode: ESC/POS laat hij zonder iets te zeggen liggen.
+STAR_TITLE = re.compile(r'\bstar\b|star micronics|\btsp ?\d|\bmc-?print|\bmcp ?\d|\bsm-[slt]\d', re.I)
+
+
+def title_lang(title):
+    """'star' als de webpagina een Star-printer noemt, anders None (dan ESC/POS, zoals de meeste andere merken)"""
+    return 'star' if title and STAR_TITLE.search(title) else None
+
+
 def identify(host, port=NET_PORT, timeout=STATUS_READ_S):
     """
     Is wat op host:port een verbinding aanneemt een bonprinter? 'escpos' als hij een geldig antwoord geeft op DLE EOT 1,
