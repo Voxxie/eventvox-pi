@@ -33,7 +33,7 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    `usb:<vid>:<pid>:<serienummer>` (anders `usbport:<serienummer Pi>:<poort>`), netwerk op `net:<MAC>` (alleen met de instelling
    `printer_scan` uit EventVOX, standaard uit: de /24 op 9100 afzoeken bij het starten (en het aanzetten) en op verzoek (opdracht `scan_printers`), alleen wat als bonprinter antwoordt (`identify()`: ESC/POS `DLE EOT 1` of Star ASB, anders `receipt_title()` van de webpagina; nooit een kantoorprinter, die zou onzin printen); `PRINTER_SCAN=1|0` in de
    config gaat voor; `PRINTER_DEVICE=host[:poort]` werkt altijd, ook achter een router);
-   `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port?, drawer: true }` (drawer: deze Pi kan de lade openen, dan geeft EventVOX ook een opdracht zonder bon) (backend
+   `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port?, drawer: true, woken?, polled?, counted_on? }` (drawer: deze Pi kan de lade openen, dan geeft EventVOX ook een opdracht zonder bon; woken/polled: bonnen van vandaag (`counted_on`) na een seintje van de kassa, of over de directe lijn `job.woken`, en bij de eigen ronde) (backend
    `KioskDevices::kioskStatus`). Wekker: met een printer luistert de agent op het LAN (poort 8787, `WAKE_PORT`, 0 = uit)
    naar `/wake`; dat roept alleen `window.__evxPiWake` aan (event `webkiosk-print-wake`, de scanterminal haalt meteen
    op), hoogstens elke 0,3 s, nooit een bon of gegevens; een TLS ClientHello (eerste byte 0x16, `https://ip:8787/wake`

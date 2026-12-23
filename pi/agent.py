@@ -545,6 +545,7 @@ class Agent:
         self.status_errors = {}   # uid -> wat de printer zelf meldt (Papier op, Klep open), elke NET_CHECK_S gevraagd
         self.langs = {}           # uid -> de taal uit EventVOX (de laatste bon), voor de statusvraag
         self.print_info = ''      # hoe de laatste bon ging (taal, USB of netwerk, % zwart) voor het logboek
+        self.print_woken = False  # kwam de laatste bon na een seintje van de kassa
         self.net_langs = {}       # uid -> de taal die een gevonden netwerkprinter zelf liet zien (identify)
         self.not_receipt = {}     # adres -> wanneer het geen bonprinter bleek (een uur niet opnieuw vragen)
 
@@ -972,6 +973,14 @@ class Agent:
         dev = printer.device_path(self.cfg)
         return not printer.network(dev) and os.path.exists(dev)
 
+    def count_print(self, woken):
+        """Telt een geprinte bon voor vandaag: gewekt of zonder wekker (state.json, opnieuw bij een nieuwe dag)"""
+        day = datetime.date.today().isoformat()
+        if self.state.get('count_day') != day:
+            self.state.update(count_day=day, count_woken=0, count_polled=0)
+        key = 'count_woken' if woken else 'count_polled'
+        self.state[key] = int(self.state.get(key, 0)) + 1
+
     def printer_state(self):
         """Voor getStatus(): { connected, model?, error?, printed, last_printed_at? }; nooit wat er op de bon stond"""
         ready = [p for p in self.printers_now() if p['connected']]
@@ -986,6 +995,10 @@ class Agent:
             out['error'] = self.print_error[:200]
         if self.state.get('printed_at'):
             out['last_printed_at'] = iso(self.state['printed_at'])
+        # Bonnen van vandaag: gewekt door een kassa of bij de eigen ronde opgehaald (komt het seintje aan?)
+        day = datetime.date.today().isoformat()
+        if self.state.get('count_day') == day:
+            out.update(woken=int(self.state.get('count_woken', 0)), polled=int(self.state.get('count_polled', 0)), counted_on=day)
         # Waar de kassa de Pi kan wekken (alleen met een printer aangesloten en de wekker aan)
         ip = lan_ip() if out['connected'] and self.wake_server else None
         if ip:
@@ -1184,6 +1197,7 @@ class Agent:
                 if height:
                     self.state['printed'] = int(self.state.get('printed', 0)) + 1
                     self.state['printed_at'] = int(time.time())
+                    self.count_print(self.print_woken)
                     self.save()
                     self.log.add(f'Bon geprint ({height // 8} mm, {self.print_info})' + (', lade open' if job.get('drawer') is True else ''))
                 else:
@@ -1232,7 +1246,9 @@ class Agent:
         # Voor het logboek: kwam de bon na een seintje van de kassa (de wekker) of bij het gewone ophalen, en hoe lang
         # tekenen en versturen duurden (waar een trage bon op wacht)
         t0 = time.monotonic()
-        woken = self.wake_at and t0 - self.wake_at < WOKEN_S
+        # woken: ook als de scanterminal zelf gewekt werd (over de directe lijn van de kassa, WebRTC: job.woken)
+        woken = bool(self.wake_at and t0 - self.wake_at < WOKEN_S) or job.get('woken') is True
+        self.print_woken = woken
         dev, lang, cut = self.target(job.get('printer'))
         net = printer.network(dev)
         if not (printer.reachable(dev) if net else os.path.exists(dev)):
