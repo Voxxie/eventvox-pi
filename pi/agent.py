@@ -521,6 +521,7 @@ class Agent:
         self.print_errors = {}    # uid -> de fout van de laatste bon op die printer
         self.status_errors = {}   # uid -> wat de printer zelf meldt (Papier op, Klep open), elke NET_CHECK_S gevraagd
         self.langs = {}           # uid -> de taal uit EventVOX (de laatste bon), voor de statusvraag
+        self.print_info = ''      # hoe de laatste bon ging (taal, USB of netwerk, % zwart) voor het logboek
         self.net_langs = {}       # uid -> de taal die een gevonden netwerkprinter zelf liet zien (identify)
         self.not_receipt = {}     # adres -> wanneer het geen bonprinter bleek (een uur niet opnieuw vragen)
 
@@ -1161,7 +1162,7 @@ class Agent:
                     self.state['printed'] = int(self.state.get('printed', 0)) + 1
                     self.state['printed_at'] = int(time.time())
                     self.save()
-                    self.log.add(f'Bon geprint ({height // 8} mm)' + (', lade open' if job.get('drawer') is True else ''))
+                    self.log.add(f'Bon geprint ({height // 8} mm, {self.print_info})' + (', lade open' if job.get('drawer') is True else ''))
                 else:
                     self.log.add('Kassalade geopend')
             except BadJob as e:
@@ -1217,6 +1218,12 @@ class Agent:
         if doc is not None:
             dots = printer.dots_for(width, self.cfg)
             bits, height, cuts = self.render(doc, width, dots)
+            black = sum(bin(b).count('1') for b in bits)
+            if not black:
+                # Een witte strook papier (of niets) zou er "geprint" uitzien; dan liever een fout
+                raise PrintProblem('Bon is leeg getekend (niets zwart)')
+            # Voor het logboek: hoe, waarheen en hoeveel zwart (nooit wat er op de bon staat)
+            self.print_info = f"{'Star' if lang == 'star' else 'ESC/POS'}, {'netwerk' if net else 'USB'}, {max(1, round(100 * black / (dots * height)))}% zwart"
             make = printer.raster if lang == 'star' else printer.escpos
             data += make(bits, dots // 8, height, cuts, cut or printer.cut_mode(self.cfg))
         try:

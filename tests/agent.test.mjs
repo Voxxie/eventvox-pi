@@ -485,8 +485,9 @@ test('a kassabon prints on a USB printer as Star raster (and ESC/POS for an Epso
     await wait(300);
     const tabs = JSON.parse(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).text()).filter((t) => t.type === 'page');
     assert.ok(!tabs.some((t) => t.url === 'about:blank'), 'a print tab was left open');
-    // Nothing of the bon in the log
+    // Nothing of the bon in the log, only how it went (language, USB or network, how much black)
     assert.doesNotMatch(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Testdorp|Ticket/);
+    assert.match(readFileSync(join(stateDir, 'log.txt'), 'utf8'), /Bon geprint \(\d+ mm, Star, USB, \d+% zwart\)/);
     console.log(`bon getekend en omgezet in ${took} ms`);
 
     // The wekker: with a printer the kassa can wake the Pi on the local network; the scanterminal hears it at once
