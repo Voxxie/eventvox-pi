@@ -100,10 +100,12 @@ class BadJob(PrintProblem):
 
 # De schermafbeelding van een bon (PNG, base64) naar 1 bit per punt: zwart is donkerder dan de helft, w punten breed
 # (rechts afgesneden of wit aangevuld), h regels; als base64
+# createImageBitmap en niet img.decode(): het tabblad staat op de achtergrond en is in de kiosk dus verborgen, en daar
+# wacht decode() op een beeld dat Chromium nooit tekent (0.0.28 en 0.0.29: "Runtime.evaluate: geen antwoord")
 TO_BITS = '''(async function (png, w, h) {
-  var img = new Image();
-  img.src = 'data:image/png;base64,' + png;
-  await img.decode();
+  var raw = atob(png), bytes = new Uint8Array(raw.length);
+  for (var j = 0; j < raw.length; j++) bytes[j] = raw.charCodeAt(j);
+  var img = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
   var c = document.createElement('canvas');
   c.width = w; c.height = h;
   var g = c.getContext('2d');
