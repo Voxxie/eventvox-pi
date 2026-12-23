@@ -18,7 +18,7 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    alleen toevoegen. `getStatus()` geeft `app: 'pi'` en `pi { model, temperature_c, undervoltage, undervoltage_seen,
    throttled, disk_free_mb, disk_total_mb }`, `ethernet { connected, speed_mbps }` en `uplink` (`ethernet`|`wifi`); `getNetwork()` geeft `{ uplink, ethernet }` (de scanterminal toont via de kabel een kabel-icoon). De backend (`Helpers\Terminals::kioskStatus`) laat onbekende velden vallen: een nieuw veld
    eerst daar, dan in de frontend. Ook `wifi_version` (altijd, ook leeg) en `wifi_result`; `setWifiProfiles(json)` zet de
-   wifi-netwerken uit EventVOX; `ssh_version`/`ssh_result` en `setSshKeys(json)` de SSH-sleutels van de beheerders. Opdrachten: `reload`, `restart` (browser), `reboot`, `update` (alles: EventVOX-Pi en apt, herstart bij iets nieuws), `update_app` (alleen EventVOX-Pi: agent en browser opnieuw, geen herstart), `locate`, `refresh_screen` (Scherm opfrissen, `pi/refresh.js`), `connect_signin`, `connect_signout`.
+   wifi-netwerken uit EventVOX; `ssh_version`/`ssh_result` en `setSshKeys(json)` de SSH-sleutels van de beheerders. Opdrachten: `reload`, `restart` (browser), `reboot`, `update` (alles: EventVOX-Pi en apt, herstart bij iets nieuws), `update_app` (alleen EventVOX-Pi: agent en browser opnieuw, geen herstart), `locate`, `refresh_screen` (Scherm opfrissen, `pi/refresh.js`), `scan_printers` (nu netwerkprinters zoeken), `connect_signin`, `connect_signout`.
    `connect { installed, signed_in, verify_url?, verify_until? }`: Raspberry Pi Connect; de koppellink alleen zolang hij
    op goedkeuring wacht en nooit in het logboek.
    Bonprinter (`pi/printer.py`): `print(json { id, document, width_mm, printer? { uid, lang, cut }, drawer? })` print een kassabon
@@ -31,7 +31,7 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    ook wat de printer zelf meldt, elke 20 s gevraagd: USB via usblp, netwerk ESC/POS `DLE EOT 1/2/4`, Star `ESC ACK SOH`
    (ASB), niet tijdens een bon; een ongeldige opdracht is geen printerfout): USB op
    `usb:<vid>:<pid>:<serienummer>` (anders `usbport:<serienummer Pi>:<poort>`), netwerk op `net:<MAC>` (alleen met de instelling
-   `printer_scan` uit EventVOX, standaard uit: de /24 meteen en elke 10 minuten op 9100 afzoeken, alleen wat als bonprinter antwoordt (`identify()`: ESC/POS `DLE EOT 1` of Star ASB, anders `receipt_title()` van de webpagina; nooit een kantoorprinter, die zou onzin printen); `PRINTER_SCAN=1|0` in de
+   `printer_scan` uit EventVOX, standaard uit: de /24 op 9100 afzoeken bij het starten (en het aanzetten) en op verzoek (opdracht `scan_printers`), alleen wat als bonprinter antwoordt (`identify()`: ESC/POS `DLE EOT 1` of Star ASB, anders `receipt_title()` van de webpagina; nooit een kantoorprinter, die zou onzin printen); `PRINTER_SCAN=1|0` in de
    config gaat voor; `PRINTER_DEVICE=host[:poort]` werkt altijd, ook achter een router);
    `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port?, drawer: true }` (drawer: deze Pi kan de lade openen, dan geeft EventVOX ook een opdracht zonder bon) (backend
    `KioskDevices::kioskStatus`). Wekker: met een printer luistert de agent op het LAN (poort 8787, `WAKE_PORT`, 0 = uit)

@@ -38,12 +38,13 @@ aan, of zet een bonprinter op hetzelfde netwerk. De Pi vindt ze zelf en meldt ze
   sluit je hem aan een andere Pi aan, dan houdt hij zijn naam en instellingen. (Een printer zonder serienummer wordt
   herkend aan de USB-poort van die Pi.)
 - **Op het netwerk**: alleen als je het per terminal aanzet in EventVOX: *Kiosk-instellingen* → **Netwerkprinters
-  zoeken** (standaard uit). Dan zoekt de Pi meteen en daarna elke 10 minuten in zijn eigen netwerk (de /24, zoals
+  zoeken** (standaard uit). Dan zoekt de Pi bij het starten (en meteen bij het aanzetten) in zijn eigen netwerk (de /24, zoals
   192.168.1.1–254) naar printers op poort 9100, en herkent ze aan hun MAC-adres. Zet het alleen aan op een netwerk dat
   van jou is of waar het mag: op het netwerk van een locatie lijkt het op een poortscan. Zien meer Pi's dezelfde printer,
   dan is het in EventVOX **één printer**, en kan **elke** Pi die hem ziet de bon printen: valt er een uit, dan print een
   andere. Zet het daarom aan op twee Pi's bij dezelfde printer. Vastzetten op de Pi zelf: `PRINTER_SCAN=1` of `0` in
-  `/etc/eventvox-pi/config` (gaat voor EventVOX).
+  `/etc/eventvox-pi/config` (gaat voor EventVOX). Zet je later een printer bij, kies dan bij die terminal
+  **Printers zoeken** (of start de Pi opnieuw): de Pi zoekt niet steeds vanzelf, printers komen er zelden bij.
 
 In EventVOX staan ze bij **Terminals → Bonprinters**, eerst als *Nieuw* en uit. Kies **Instellen en aanzetten**, geef
 de printer een naam (bijvoorbeeld *Bonprinter bar*) en zet hem aan; daar kies je ook de printertaal en het snijden. Op
