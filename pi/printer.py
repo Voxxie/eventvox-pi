@@ -37,6 +37,7 @@ WRITE_TIMEOUT_S = 30
 
 NET_PORT = 9100           # raw printen (JetDirect), bij vrijwel elke netwerk-bonprinter
 NET_CONNECT_S = 3
+NET_FINISH_S = 5          # na een bon hoogstens zo lang wachten tot de netwerkprinter ophangt
 STAR_VENDOR = '0519'      # USB-fabrikantcode van Star Micronics
 LANGS = ('star', 'escpos')
 
@@ -239,6 +240,32 @@ def escpos(bits, width_bytes, height, cuts, cut):
     return bytes(out)
 
 
+def finish(s, wait=NET_FINISH_S):
+    """
+    Netjes ophangen na een bon: eerst onze kant dicht (de printer ziet het einde van de opdracht), dan lezen wat de
+    printer terugstuurt tot hij zelf ophangt (hoogstens wait seconden). Een Star-printer stuurt uit zichzelf zijn status
+    (ASB); sluiten met ongelezen bytes is voor Linux een harde reset (RST), en dan liet een TSP100III de bon liggen
+    (0.0.30: "Bon geprint", er kwam niets uit).
+    """
+    try:
+        s.shutdown(socket.SHUT_WR)
+    except OSError:
+        return
+    deadline = time.monotonic() + wait
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return
+        s.settimeout(min(left, 1.0))
+        try:
+            if not s.recv(4096):
+                return   # de printer hing op: alles is binnen
+        except socket.timeout:
+            continue
+        except OSError:
+            return
+
+
 def write(dev, data, timeout=WRITE_TIMEOUT_S):
     """Naar de printer (USB of netwerk); een printer die niets aanneemt (vastgelopen) mag de agent niet ophouden"""
     result = {}
@@ -250,6 +277,7 @@ def write(dev, data, timeout=WRITE_TIMEOUT_S):
                 with socket.create_connection(net, timeout=NET_CONNECT_S) as s:
                     s.settimeout(timeout)
                     s.sendall(data)
+                    finish(s)
                 result['ok'] = True
                 return
             with open(dev, 'wb', buffering=0) as f:

@@ -682,6 +682,7 @@ print(json.dumps({'height': height, 'bytes': len(bits), 'black': sum(bin(b).coun
         const gone = new Promise((r) => kiosk.once('exit', r));
         kiosk.kill();
         await gone;
-        rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+        // Opruimen mag mislukken: hulpprocessen van Chromium schrijven soms nog even na (ENOTEMPTY); het is maar /tmp
+        try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* laat staan */ }
     }
 });
