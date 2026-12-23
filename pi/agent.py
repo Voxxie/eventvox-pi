@@ -427,10 +427,27 @@ def lan_ip():
 
 class WakeHandler(http.server.BaseHTTPRequestHandler):
     """De wekker: alleen /wake (GET, POST, OPTIONS), antwoord 204 zonder inhoud. Ook de headers die Chrome vraagt
-    voor een aanroep van een https-pagina naar het lokale netwerk (Private/Local Network Access)."""
+    voor een aanroep van een https-pagina naar het lokale netwerk (Private/Local Network Access).
+
+    Ook https: een browser die http vanaf een https-pagina weigert (Safari, Firefox: gemengde inhoud), begint naar
+    https://<ip>:8787/wake wel een TLS-verbinding. De Pi heeft geen certificaat; het begin daarvan (een TLS
+    ClientHello, eerste byte 0x16) is zelf het seintje, daarna gaat de verbinding dicht (de browser meldt een fout,
+    de kassa negeert die). Er wordt niets van de verbinding gelezen of bewaard."""
     agent = None
     server_version = 'EventVOX-Pi'
     sys_version = ''
+    timeout = 5
+
+    def handle(self):
+        try:
+            first = self.connection.recv(1, socket.MSG_PEEK)
+        except OSError:
+            return
+        if first == b'\x16':
+            self.agent.wake()
+            self.close_connection = True
+            return
+        super().handle()
 
     def _answer(self, wake):
         if urllib.parse.urlsplit(self.path).path != '/wake':

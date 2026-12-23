@@ -36,7 +36,8 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    `getStatus().printer { connected, model?, error?, printed, last_printed_at?, wake_ip?, wake_port?, drawer: true }` (drawer: deze Pi kan de lade openen, dan geeft EventVOX ook een opdracht zonder bon) (backend
    `KioskDevices::kioskStatus`). Wekker: met een printer luistert de agent op het LAN (poort 8787, `WAKE_PORT`, 0 = uit)
    naar `/wake`; dat roept alleen `window.__evxPiWake` aan (event `webkiosk-print-wake`, de scanterminal haalt meteen
-   op), hoogstens elke 0,3 s, nooit een bon of gegevens; `wake_ip` alleen een RFC 1918-adres. De enige poort op het LAN.
+   op), hoogstens elke 0,3 s, nooit een bon of gegevens; een TLS ClientHello (eerste byte 0x16, `https://ip:8787/wake`
+   van Safari/Firefox) is ook een seintje, daarna dicht (`WakeHandler.handle`, geen certificaat); `wake_ip` alleen een RFC 1918-adres. De enige poort op het LAN.
    De bon wordt getekend in een eigen tabblad op de achtergrond: scripts uit, netwerk dicht (`Network.setBlockedURLs`),
    nooit in de scanterminal zelf; niets van de bon in het logboek.
 6. Root alleen via `pi/eventvox-pi-root` (`reboot`, `update`, `update-app`, `wifi`, `ssh`). Nachtelijk bijwerken (`auto_update`) staat standaard uit. `ssh` (`pi/ssh.py`): alleen publieke sleutels

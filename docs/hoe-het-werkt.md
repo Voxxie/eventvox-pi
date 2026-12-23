@@ -64,7 +64,9 @@
   een uur niet opnieuw gevraagd. Het MAC-adres uit de ARP-tabel, het model uit de titel van de webpagina van de
   printer; gevonden printers elke 20 s nagaan. Met een printer aangesloten luistert de agent op het lokale netwerk op poort 8787
   (`WAKE_PORT` in `/etc/eventvox-pi/config`, 0 = uit) naar `/wake`: een kassa wekt zo de scanterminal, die dan meteen
-  de bonnen ophaalt. Meer kan die poort niet (geen bon, geen gegevens, hoogstens een paar keer per seconde); de Pi meldt
+  de bonnen ophaalt. Ook `https://<ip>:8787/wake` (Safari, Firefox): het begin van een TLS-verbinding (eerste byte 0x16)
+  is het seintje, daarna gaat de verbinding dicht (geen certificaat, niets gelezen). De directe lijn (WebRTC) tussen
+  kassa en scanterminal zit in de scanterminal zelf (de website), niet in de agent. Meer kan die poort niet (geen bon, geen gegevens, hoogstens een paar keer per seconde); de Pi meldt
   zijn adres (alleen een privé-adres) aan EventVOX
 - Geen meldingen op het scherm, het scherm gaat nooit uit, geluid via HDMI (`kiosk.sh` kiest bij elke start
   de HDMI-geluidskaart van het aangesloten scherm)
