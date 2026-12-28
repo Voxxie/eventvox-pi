@@ -85,7 +85,9 @@ Class* staat niet). Zie je hem niet in EventVOX als aangesloten, kijk dan bij [p
 
 **Een printer op het netwerk** (bijvoorbeeld een TSP143IIILAN of een TM-T20III met netwerkaansluiting) vindt de Pi
 vanzelf als hij in hetzelfde netwerk staat en *Netwerkprinters zoeken* aan staat. Een kantoorprinter (laser of inkjet)
-in hetzelfde netwerk slaat hij over: alleen een printer die als bonprinter antwoordt komt bij *Bonprinters*. Zonder zoeken, of in een ander netwerk
+in hetzelfde netwerk slaat hij over: alleen een printer die als bonprinter antwoordt komt bij *Bonprinters*. Noemt de
+webpagina van zo'n printer zijn merk of model (HP LaserJet, Brother MFC, Canon, …), dan stuurt de Pi hem helemaal niets:
+een multifunctional wordt dan niet meer wakker van het zoeken. Zonder zoeken, of in een ander netwerk
 (achter een router), zet je zijn adres in
 `/etc/eventvox-pi/config` (via SSH) en herstart de Pi (*Pi herstarten*):
 

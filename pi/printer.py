@@ -529,6 +529,23 @@ RECEIPT_TITLE = re.compile(r'star micronics|\btsp ?\d|\btm-?[a-z]?\d|bixolon|\bs
                            r'|\bhprt\b|posiflex|bonprinter|receipt|thermal', re.I)
 
 
+# Kantoor- en multifunctionele printers (MFP) in de titel van hun webpagina. Die krijgen bij het zoeken niets op poort
+# 9100, ook geen statusvraag: alles wat daar binnenkomt is voor hen een printopdracht (een MFP wordt er wakker van en
+# kalibreert zijn scanner, soms komt er een vel uit). Bonprinters gaan voor (receipt_title); Brother-labelprinters
+# (QL-, TD-) en Epson TM horen er niet bij.
+OFFICE_TITLE = re.compile(r'laserjet|officejet|deskjet|pagewide|\bhp (color|envy|smart ?tank|neverstop|tango|photosmart)'
+                          r'|\bmfc-?[a-z]?\d|\bdcp-?[a-z]?\d|\bhl-?[a-z]?\d|imagerunner|\bir-adv|i-sensys|imageclass|pixma|maxify'
+                          r'|remote ui|ricoh|aficio|kyocera|ecosys|taskalfa|command center|xerox|workcentre|versalink'
+                          r'|altalink|phaser|bizhub|pagescope|konica|lexmark|syncthru|samsung (xpress|clx|clp|scx|ml-)'
+                          r'|\bsharp\b|\boki\b|e-studio|workforce|ecotank|\bwf-\d|\bet-\d|\bl\d{4}\b'
+                          r'|\bmfp\b|multifunction|all-in-one', re.I)
+
+
+def office_title(title):
+    """Noemt de webpagina een kantoorprinter of MFP (en geen bonprinter)? Dan stuurt het zoeken hem niets."""
+    return bool(title and OFFICE_TITLE.search(title)) and not receipt_title(title)
+
+
 def receipt_title(title):
     """Lijkt de titel van een webpagina op die van een bonprinter (niet een kantoorprinter)?"""
     return bool(title and RECEIPT_TITLE.search(title))
