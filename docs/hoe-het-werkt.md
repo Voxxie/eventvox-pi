@@ -57,7 +57,11 @@
   mC-Print, SM-; een TSP100III antwoordt niet en kent alleen Star). De agent meldt alle printers die hij vindt (`getStatus().printers`): USB via sysfs (uid op
   fabrikant, product en serienummer), en op het netwerk (alleen met de kiosk-instelling `printer_scan`, standaard uit):
   bij het starten (en het aanzetten) en op verzoek (*Printers zoeken* in EventVOX) de /24 van de Pi op poort 9100 (een verbinding
-  openen en meteen sluiten, niets sturen). Wat poort 9100 openheeft telt alleen mee als het een bonprinter is: het
+  openen en meteen sluiten, niets sturen). Eerst de titel van zijn webpagina: noemt die een kantoorprinter of
+  multifunctional (HP LaserJet/OfficeJet, Brother MFC/DCP/HL, Canon, Ricoh, Kyocera, Xerox, bizhub, Lexmark, Epson
+  WorkForce/EcoTank, …), dan krijgt hij niets op 9100, ook geen statusvraag (*Geen bonprinter op … (kantoorprinter, niets
+  gestuurd)*): daar is alles een printopdracht, en een MFP werd er wakker van en kalibreerde zijn scanner.
+  Wat poort 9100 openheeft telt alleen mee als het een bonprinter is: het
   beantwoordt de statusvraag (ESC/POS `DLE EOT 1`, Star `ESC ACK SOH`; dat antwoord bepaalt ook Star of ESC/POS als
   EventVOX en de config niets kiezen) of de titel van zijn webpagina noemt een bonprinter (Star, Epson TM, Bixolon, …).
   Een kantoorprinter krijgt zo nooit een bon (dat zou pagina's onzin geven); in het logboek *Geen bonprinter op …*,

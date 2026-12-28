@@ -296,6 +296,17 @@ for t in ('Star Micronics TSP143IIILAN', 'EPSON TM-m30III', 'TM-T20III', 'BIXOLO
     check(printer.receipt_title(t), f'webpagina van een bonprinter: {t}')
 for t in ('HP LaserJet Pro M404', 'EPSON WF-3820 Series', 'Brother MFC-L2710DW', 'Canon iR-ADV C3530', None, ''):
     check(not printer.receipt_title(t), f'webpagina van een kantoorprinter: {t!r}')
+# Kantoorprinter of MFP op de webpagina: bij het zoeken niets op 9100 (ook geen statusvraag)
+for t in ('HP LaserJet Pro MFP M428fdw', 'HP Color LaserJet Pro M454dw', 'HP OfficeJet Pro 9010 series', 'EPSON WF-3820 Series',
+          'EPSON ET-2850 Series', 'Brother MFC-L2710DW series', 'Brother DCP-L2530DW', 'Brother HL-L2350DW series',
+          'Remote UI: Portal: imageRUNNER ADVANCE', 'Canon iR-ADV C3530', 'KYOCERA ECOSYS M2540dn', 'Command Center RX',
+          'Xerox VersaLink C405', 'Web Image Monitor - RICOH IM C3000', 'bizhub C258', 'Lexmark MX521', 'SyncThru Web Service',
+          'Samsung Xpress M2070', 'TOSHIBA e-STUDIO2505AC', 'EPSON L3150 Series'):
+    check(printer.office_title(t), f'webpagina van een kantoorprinter of MFP: {t}')
+for t in ('Star Micronics TSP143IIILAN', 'EPSON TM-m30III', 'TM-T20III', 'BIXOLON SRP-350plusIII', 'Xprinter XP-Q80',
+          'Xprinter XP-365B', 'XP-365B', 'TSP100III Network Utility', 'Brother QL-820NWB', 'Brother TD-4550DNWB', 'mC-Print3',
+          'Epson TM-L90', 'Citizen CT-S310II', 'Thermal Receipt Printer', 'Home', None, ''):
+    check(not printer.office_title(t), f'geen kantoorprinter (wel vragen): {t!r}')
 # Geen antwoord op de statusvraag: de taal uit het model op de webpagina (een TSP100III kent alleen Star Graphic Mode)
 for t in ('TSP100III Network Utility', 'Star TSP143IIILAN', 'Star Micronics TSP654II', 'mC-Print3', 'SM-L200'):
     check(printer.title_lang(t) == 'star', f'Star uit de webpagina: {t}')

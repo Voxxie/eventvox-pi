@@ -20,7 +20,7 @@ standaard /dev/usb/lp0; in de tests een bestand), EVX_PI_PRINTER_DIR (waar usblp
 EVX_PI_WAKE_PORT (de poort van de wekker, standaard 8787; 0 = uit), EVX_PI_PRINTER_SCAN (0 = het netwerk niet
 afzoeken), EVX_PI_SCAN_HOSTS (adressen om af te zoeken, met komma's; standaard de /24 van de Pi), EVX_PI_SCAN_PORT
 (standaard 9100), EVX_PI_SCAN_EVERY en EVX_PI_NET_CHECK (seconden, standaard 0: alleen bij het starten en op verzoek, en 20), EVX_PI_ARP (standaard
-/proc/net/arp).
+/proc/net/arp), EVX_PI_HTTP_PORT (de webpagina van een netwerkprinter, standaard 80).
 """
 import base64
 import collections
@@ -87,6 +87,7 @@ MAX_PRINTERS = 16
 NOT_RECEIPT_S = float(os.environ.get('EVX_PI_NOT_RECEIPT') or 3600)   # geen bonprinter: een uur niet opnieuw vragen
 PRINTER_DIR = os.environ.get('EVX_PI_PRINTER_DIR', '/dev/usb')
 ARP = os.environ.get('EVX_PI_ARP', '/proc/net/arp')
+HTTP_PORT = int(os.environ.get('EVX_PI_HTTP_PORT') or 80)   # de webpagina van een netwerkprinter (tests: een andere poort)
 LAN_NETS = [ipaddress.IPv4Network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]   # RFC 1918
 DEFAULTS = {'update_channel': 'stable', 'auto_update': False, 'nightly_reload': True, 'nightly_hour': 4, 'printer_scan': False}
 
@@ -1042,7 +1043,7 @@ class Agent:
         dev = f'{host}:{port}'   # altijd met de poort (zo bewaart EventVOX hem)
         with self.net_lock:
             old = self.net_printers.get(uid)
-        m = (old or {}).get('model') or printer.http_title(host) or printer.model(dev)
+        m = (old or {}).get('model') or printer.http_title(host, HTTP_PORT) or printer.model(dev)
         return {'uid': uid, 'kind': 'network', 'model': m, 'address': host, 'device': dev, 'connected': True, 'seen_at': time.monotonic()}
 
     def remember(self, entry):
@@ -1072,12 +1073,14 @@ class Agent:
             if time.monotonic() - self.not_receipt.get(host, -NOT_RECEIPT_S) < NOT_RECEIPT_S:
                 continue
             # Alleen een bonprinter: hij beantwoordt de statusvraag, of zijn webpagina noemt een bonprinter. Een
-            # kantoorprinter op 9100 zou van een bon pagina's onzin printen.
-            lang = printer.identify(host, port)
-            title = None if lang else printer.http_title(host)
+            # kantoorprinter op 9100 zou van een bon pagina's onzin printen. Eerst de webpagina: noemt die een kantoor-
+            # printer of MFP, dan gaat er niets naar 9100 (ook de statusvraag zou daar een printopdracht zijn).
+            title = printer.http_title(host, HTTP_PORT)
+            office = printer.office_title(title)
+            lang = None if office else printer.identify(host, port)
             if not lang and not printer.receipt_title(title):
                 if host not in self.not_receipt:
-                    self.log.add(f'Geen bonprinter op {host}:{port} (genegeerd)')
+                    self.log.add(f'Geen bonprinter op {host}:{port} ({"kantoorprinter, niets gestuurd" if office else "genegeerd"})')
                 self.not_receipt[host] = time.monotonic()
                 continue
             self.not_receipt.pop(host, None)
