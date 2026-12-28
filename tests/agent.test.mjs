@@ -430,6 +430,9 @@ function parseStar(buf) {
     return out;
 }
 
+/** A black PNG of 40 x 16 pixels (as the logo of a bon: a data: URL in the bon itself) */
+const BLACK_PNG = 'iVBORw0KGgoAAAANSUhEUgAAACgAAAAQCAAAAABBvGJxAAAAD0lEQVR4nGNgGAWjYPAAAAKQAAEY2THUAAAAAElFTkSuQmCC';
+
 const BON = (base) => `<!doctype html><html><head><style>
     @page { size: 80mm auto; margin: 0; } body { margin: 0; padding: 3mm; width: 80mm; font: 12px sans-serif; }
     .own { break-before: page; } .box { height: 8mm; background: #000; }
@@ -726,18 +729,26 @@ sys.path.insert(0, os.path.dirname(sys.argv[1]))
 spec = importlib.util.spec_from_file_location('agent', sys.argv[1]); agent = importlib.util.module_from_spec(spec); spec.loader.exec_module(agent)
 bits, height, cuts = agent.Agent.render(None, sys.stdin.read(), 80, 576)
 print(json.dumps({'height': height, 'bytes': len(bits), 'black': sum(bin(b).count('1') for b in bits), 'cuts': len(cuts)}))`;
-        const out = await new Promise((resolve, reject) => {
+        const render = (doc) => new Promise((resolve, reject) => {
             const py = spawn('python3', ['-c', script, AGENT], { env: { ...process.env, EVX_PI_CDP: `http://127.0.0.1:${port}` } });
             let text = '', err = '';
             py.stdout.on('data', (d) => { text += d; });
             py.stderr.on('data', (d) => { err += d; });
             py.on('close', (code) => (code === 0 ? resolve(JSON.parse(text)) : reject(new Error(err.slice(-400)))));
-            py.stdin.end(BON(base));
+            py.stdin.end(doc);
         });
+        const out = await render(BON(base));
         assert.ok(out.height > 200, `hoogte ${out.height}`);
         assert.equal(out.bytes, (576 / 8) * out.height);
         assert.ok(out.black > 1000, `zwarte punten ${out.black}`);
         assert.equal(out.cuts, 2);
+        // The logo of the bon is a data: URL in the bon itself (EventVOX makes it small and grey): it is drawn, while
+        // everything from outside stays blocked (up to 0.0.x setBlockedURLs '*' blocked data: too: a bon without logo)
+        hits.length = 0;
+        const logo = await render(`<!doctype html><html><head><style>body { margin: 0; } img { display: block; width: 300px; height: 120px; }</style></head>
+            <body><img src="data:image/png;base64,${BLACK_PNG}"><img src="${base}/track-logo"></body></html>`);
+        assert.ok(logo.black > 50000, `het logo staat op de bon: zwarte punten ${logo.black}`);
+        assert.deepEqual(hits.filter((h) => h.startsWith('/track')), [], 'still nothing from the network');
     } finally {
         const gone = new Promise((r) => kiosk.once('exit', r));
         kiosk.kill();
