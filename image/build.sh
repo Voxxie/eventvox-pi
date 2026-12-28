@@ -69,7 +69,7 @@ install -m 0644 "$ROOT_DIR/image/eventvox-pi-firstboot.service" "$MNT/etc/system
 ln -sf /etc/systemd/system/eventvox-pi-firstboot.service "$MNT/etc/systemd/system/multi-user.target.wants/eventvox-pi-firstboot.service"
 echo "$VERSION" > "$MNT/etc/eventvox-pi-image"
 
-echo "==> Zonder instellingen uit Imager: geen vraag om een gebruiker, Nederlandse tijd en een Amerikaans toetsenbord"
+echo "==> Zonder instellingen uit Imager: geen vraag om een gebruiker, Nederlandse tijd en toetsenbord US (niet US-International)"
 # Raspberry Pi OS vraagt anders bij de eerste start op het scherm om een gebruikersnaam (userconfig.service)
 install -m 0755 "$ROOT_DIR/image/userconfig.sh" "$MNT/usr/local/sbin/eventvox-pi-userconfig"
 mkdir -p "$MNT/etc/systemd/system/userconfig.service.d"

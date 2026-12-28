@@ -34,7 +34,8 @@ Download het `.img.xz`-bestand niet los om te openen met *Use custom*: dan weet 
 1. Kies je Pi en dan **EventVOX-Pi** als besturingssysteem, en je SD-kaart.
 2. Daarna vraagt Imager om instellingen. Ze zijn allemaal **optioneel**:
    - **Met een netwerkkabel** kun je ze overslaan (**Skip customisation**). De Pi gebruikt dan de gebruiker `eventvox`
-     zonder wachtwoord, Nederlandse tijd en een Amerikaans toetsenbord (de indeling die scanners gebruiken). Op afstand
+     zonder wachtwoord, Nederlandse tijd en het toetsenbord **US** (bewust niet US-International: daarin wachten
+     `'`, `"` en `~` op een volgende toets, zodat een scanner die als toetsenbord typt een code verminkt). Op afstand
      beheren gaat met de SSH-sleutels uit EventVOX of Raspberry Pi Connect.
    - **Via wifi**: vul het **wifi-netwerk** in, met land **NL**. Bij de andere stappen (naam, lokalisatie, gebruiker) mag
      je gewoon op **Next** klikken; netwerken uit EventVOX komen er later vanzelf bij.
