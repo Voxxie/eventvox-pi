@@ -2,7 +2,8 @@
 # Opstarttest van het SD-kaart-image in een nagebootste Raspberry Pi 3B (QEMU), zonder echte Pi. Vangt een image dat niet
 # opstart (zoals 0.0.6 tot 0.0.9) of een eerste inrichting die vastloopt (zoals 0.0.10 bij Raspberry Pi Connect).
 #   image/qemu-test.sh <image.img of .img.xz> [werkmap]
-# 1. Een gebruiker zoals Raspberry Pi Imager die maakt (cloud-init user-data op de bootpartitie).
+# 1. Een gebruiker zoals Raspberry Pi Imager die maakt (cloud-init user-data op de bootpartitie); met QEMU_NO_USER=1
+#    alleen een naam, zoals Imager zonder gebruiker: dan moet de kiosk-gebruiker eventvox zonder vraag ontstaan.
 # 2. Starten tot de eerste inrichting klaar is: Linux start, de kaart wordt vergroot (en herstart), de eerste inrichting
 #    draait en herstart (QEMU stopt bij elke herstart; hoogstens 5 starts).
 # 3. Controle op de kaart (debugfs, geen root nodig): het logboek van de eerste start eindigt met "klaar", de dienst
@@ -37,8 +38,12 @@ read -r BOOT_START _ < <(part 1)
 BOOT="$WORK/sd.img@@$((BOOT_START * 512))"
 for f in kernel8.img bcm2710-rpi-3-b.dtb initramfs8; do mcopy -o -i "$BOOT" "::/$f" "$WORK/$f" || fail "$f niet op de bootpartitie"; done
 
-echo "==> Gebruiker zoals Raspberry Pi Imager (cloud-init)"
 HASH="$(openssl passwd -6 eventvox-test)"
+if [ "${QEMU_NO_USER:-}" = 1 ]; then
+  echo "==> Zonder gebruiker, alleen een naam (Imager zonder gebruiker)"
+  printf '#cloud-config\nhostname: qemu-test\nmanage_etc_hosts: true\n' > "$WORK/user-data"
+else
+echo "==> Gebruiker zoals Raspberry Pi Imager (cloud-init)"
 cat > "$WORK/user-data" <<UD
 #cloud-config
 hostname: qemu-test
@@ -51,6 +56,7 @@ users:
   passwd: $HASH
   sudo: ALL=(ALL) NOPASSWD:ALL
 UD
+fi
 mcopy -o -i "$BOOT" "$WORK/user-data" ::/user-data || fail "user-data schrijven"
 
 # Bij de eerste start geeft Raspberry Pi OS de kaart een nieuwe schijf-ID (cmdline.txt en fstab); in QEMU komt die niet
@@ -128,6 +134,11 @@ debugfs -R "stat /etc/systemd/system/multi-user.target.wants/eventvox-pi-firstbo
   || fail "de eerste start staat nog aan"
 [ -n "$(fsfile /opt/eventvox-pi/VERSION)" ] || fail "geen /opt/eventvox-pi/VERSION"
 echo "ok   eerste inrichting klaar na $n starts: EventVOX-Pi $(fsfile /opt/eventvox-pi/VERSION)"
+if [ "${QEMU_NO_USER:-}" = 1 ]; then
+  fsfile /etc/passwd | grep -q '^eventvox:x:1000:' || fail "geen kiosk-gebruiker eventvox (uid 1000) zonder gebruiker uit Imager"
+  fsfile /etc/eventvox-pi/config | grep -q '^KIOSK_USER=eventvox' || fail "de kiosk draait niet als eventvox"
+  echo "ok   zonder gebruiker uit Imager: kiosk-gebruiker eventvox, zonder vraag"
+fi
 
 echo "==> Start na de inrichting (hoogstens $SECOND_S s): tot multi-user (waar de kiosk start)"
 ( boot "$WORK/after.log" "$SECOND_S" ) &

@@ -75,6 +75,12 @@ jobs:
           sudo chown -R "$USER" dist
           image/qemu-test.sh "dist/eventvox-pi-${{ steps.version.outputs.name }}.img.xz" "$RUNNER_TEMP/qemu-test"
 
+      - name: Opstarttest zonder gebruiker uit Imager (QEMU)
+        # Imager zonder instellingen: geen vraag om een gebruikersnaam, de kiosk-gebruiker wordt eventvox
+        run: |
+          rm -rf "$RUNNER_TEMP/qemu-test/sd.img"
+          QEMU_NO_USER=1 image/qemu-test.sh "dist/eventvox-pi-${{ steps.version.outputs.name }}.img.xz" "$RUNNER_TEMP/qemu-test-zonder"
+
       - name: Logboek van de opstarttest bewaren
         if: failure()
         uses: actions/upload-artifact@v7
@@ -82,6 +88,7 @@ jobs:
           name: opstarttest-${{ steps.version.outputs.name }}
           path: |
             ${{ runner.temp }}/qemu-test/*.log
+            ${{ runner.temp }}/qemu-test-zonder/*.log
           retention-days: 7
 
       - name: Beschrijving voor Imager

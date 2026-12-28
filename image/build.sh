@@ -69,6 +69,16 @@ install -m 0644 "$ROOT_DIR/image/eventvox-pi-firstboot.service" "$MNT/etc/system
 ln -sf /etc/systemd/system/eventvox-pi-firstboot.service "$MNT/etc/systemd/system/multi-user.target.wants/eventvox-pi-firstboot.service"
 echo "$VERSION" > "$MNT/etc/eventvox-pi-image"
 
+echo "==> Zonder instellingen uit Imager: geen vraag om een gebruiker, Nederlandse tijd en een Amerikaans toetsenbord"
+# Raspberry Pi OS vraagt anders bij de eerste start op het scherm om een gebruikersnaam (userconfig.service)
+install -m 0755 "$ROOT_DIR/image/userconfig.sh" "$MNT/usr/local/sbin/eventvox-pi-userconfig"
+mkdir -p "$MNT/etc/systemd/system/userconfig.service.d"
+printf '[Service]\nExecStart=\nExecStart=/usr/local/sbin/eventvox-pi-userconfig\n' > "$MNT/etc/systemd/system/userconfig.service.d/eventvox-pi.conf"
+# Standaard; wat in Imager bij Lokalisatie staat, gaat voor. Een scanner als toetsenbord typt in de Amerikaanse indeling.
+ln -sf /usr/share/zoneinfo/Europe/Amsterdam "$MNT/etc/localtime"
+echo Europe/Amsterdam > "$MNT/etc/timezone"
+[ -f "$MNT/etc/default/keyboard" ] && sed -i 's/^XKBLAYOUT=.*/XKBLAYOUT="us"/; s/^XKBVARIANT=.*/XKBVARIANT=""/' "$MNT/etc/default/keyboard"
+
 echo "==> Opruimen"
 rm -f "$MNT/usr/sbin/policy-rc.d" "$MNT/etc/resolv.conf"
 [ -e "$WORK/resolv.conf.orig" ] && cp -P "$WORK/resolv.conf.orig" "$MNT/etc/resolv.conf"
