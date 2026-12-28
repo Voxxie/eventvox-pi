@@ -38,7 +38,7 @@ zijn **Nederlands**. Handleiding: `docs/` (werk die bij bij elke zichtbare wijzi
    naar `/wake`; dat roept alleen `window.__evxPiWake` aan (event `webkiosk-print-wake`, de scanterminal haalt meteen
    op), hoogstens elke 0,3 s, nooit een bon of gegevens; een TLS ClientHello (eerste byte 0x16, `https://ip:8787/wake`
    van Safari/Firefox) is ook een seintje, daarna dicht (`WakeHandler.handle`, geen certificaat); `wake_ip` alleen een RFC 1918-adres. De enige poort op het LAN.
-   De bon wordt getekend in een eigen tabblad op de achtergrond: scripts uit, netwerk dicht (`Network.setBlockedURLs`),
+   De bon wordt getekend in een eigen tabblad op de achtergrond: scripts uit, netwerk dicht (`Network.setBlockedURLs` met `BLOCKED_URLS`: alles behalve `data:`, want het logo zit als `data:`-plaatje in de bon; `*` blokkeerde ook dat),
    nooit in de scanterminal zelf; niets van de bon in het logboek.
 6. Root alleen via `pi/eventvox-pi-root` (`reboot`, `update`, `update-app`, `wifi`, `ssh`). Nachtelijk bijwerken (`auto_update`) staat standaard uit. `ssh` (`pi/ssh.py`): alleen publieke sleutels
    zonder opties, in een eigen blok van authorized_keys; sleutels daarbuiten nooit aanraken. `wifi` leest de netwerken uit EventVOX van stdin

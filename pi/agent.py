@@ -109,6 +109,10 @@ class BadJob(PrintProblem):
 # (rechts afgesneden of wit aangevuld), h regels; als base64
 # createImageBitmap en niet img.decode(): het tabblad staat op de achtergrond en is in de kiosk dus verborgen, en daar
 # wacht decode() op een beeld dat Chromium nooit tekent (0.0.28 en 0.0.29: "Runtime.evaluate: geen antwoord")
+# Wat het tabblad van de bon niet mag ophalen: alles behalve data:-adressen (die zitten in de bon zelf, zoals het logo)
+BLOCKED_URLS = ['http:*', 'https:*', 'ws:*', 'wss:*', 'ftp:*', 'file:*', 'blob:*', 'filesystem:*', 'chrome:*',
+                'chrome-extension:*', 'devtools:*']
+
 TO_BITS = '''(async function (png, w, h) {
   var raw = atob(png), bytes = new Uint8Array(raw.length);
   for (var j = 0; j < raw.length; j++) bytes[j] = raw.charCodeAt(j);
@@ -1330,7 +1334,9 @@ class Agent:
                 t = Session(page_ws + tid)
                 if block:
                     t.call('Network.enable')
-                    t.call('Network.setBlockedURLs', {'urls': ['*']})   # niets van buiten (geen volg-pixels, geen lettertypes)
+                    # Niets van buiten (geen volg-pixels, geen lettertypes). Niet '*': dat blokkeert ook data:-adressen, en
+                    # het logo van de bon is een data:-adres in de bon zelf (tot nu toe kwam het logo niet op de bon)
+                    t.call('Network.setBlockedURLs', {'urls': BLOCKED_URLS})
                 return t
             css_w = width_mm * 96 / 25.4
             scale = dots / css_w
