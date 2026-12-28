@@ -19,9 +19,11 @@ const AGENT = fileURLToPath(new URL('../pi/agent.py', import.meta.url));
 const PORT = 9300 + Math.floor(Math.random() * 500);
 // De wekker van de bonprinter (in het echt 8787)
 const WOKEN_WAIT = 15500; // the agent counts a bon as woken up to 15 s after a wake-up call
-const WAKE = 20000 + Math.floor(Math.random() * 20000);
+// Testpoorten onder 32768: daarboven deelt Linux poorten uit aan uitgaande verbindingen (ip_local_port_range), en dan
+// kan een verbinding van de agent of Chromium de poort bezet houden als de nagebootste printer opnieuw luistert
+const WAKE = 20000 + Math.floor(Math.random() * 6000);
 // Een netwerkprinter (in het echt poort 9100) op 127.0.0.1
-const NETP = 40000 + Math.floor(Math.random() * 10000);
+const NETP = 26000 + Math.floor(Math.random() * 6000);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 8000) {
     const end = Date.now() + ms;
